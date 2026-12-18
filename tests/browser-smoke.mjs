@@ -1,0 +1,58 @@
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+import { makeMelody } from '../pitch.js';
+import { mkdtemp,writeFile,readFile,rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join,extname } from 'node:path';
+import { createServer } from 'node:http';
+const dir=await mkdtemp(join(tmpdir(),'pitchcheck-'));
+const reference=join(dir,'ref.wav'),mic=join(dir,'mic.wav');
+for(const [path,notes] of [[reference,[69,71,72,69]],[mic,[69,69,69,69]]]){
+  const sample=makeMelody(notes.map(midi=>({midi,beats:2})),120,440,48000);
+  await writeFile(path,Buffer.from(await sample.blob.arrayBuffer()));
+}
+const allowed=new Set(['/index.html','/styles.css','/app.js','/pitch.js']);
+const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript'};
+const server=createServer(async(req,res)=>{
+  const path=new URL(req.url,'http://127.0.0.1').pathname.replace(/^\/$/,'/index.html');
+  if(!allowed.has(path)){res.writeHead(404);res.end();return}
+  try{const data=await readFile(new URL('..'+path,import.meta.url));res.setHeader('Content-Type',mime[extname(path)]);res.end(data)}catch{res.writeHead(500);res.end()}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+let browser;
+try{
+  browser=await chromium.launch({headless:true,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--use-file-for-fake-audio-capture='+mic]});
+  const ctx=await browser.newContext({viewport:{width:1440,height:1000},permissions:['microphone'],acceptDownloads:true});
+  const p=await ctx.newPage();const errors=[];p.on('pageerror',e=>errors.push(e.message));
+  await p.goto('http://127.0.0.1:'+server.address().port);
+  await p.waitForFunction(()=>document.querySelector('#saveSession').disabled);
+  await p.locator('#referenceInput').setInputFiles(reference);
+  await p.waitForFunction(()=>document.querySelector('#referenceName').textContent==='ref.wav');
+  await p.locator('#takeInput').setInputFiles(reference);
+  await p.waitForFunction(()=>document.querySelector('#takeName').textContent==='ref.wav');
+  assert.ok(Number(await p.locator('#matchScore').innerText())>=95);
+  await p.locator('#play').click();
+  await p.waitForFunction(()=>document.querySelector('#play').textContent==='Ⅱ');
+  await p.locator('#stop').click();
+  await p.locator('#saveSession').click();
+  await p.getByRole('button',{name:'History',exact:true}).click();
+  assert.equal(await p.locator('.history-entry').count(),1);
+  await p.getByRole('button',{name:'Practice',exact:true}).click();
+  await p.getByRole('button',{name:'Load exercise ↗'}).first().click();
+  assert.match(await p.locator('#referenceName').innerText(),/Single-note/);
+  await p.locator('#record').click();
+  await p.waitForFunction(()=>document.querySelector('#currentNote').textContent==='A4',{},{timeout:10000});
+  await p.locator('#record').click();
+  await p.waitForFunction(()=>!document.querySelector('#downloadTake').disabled);
+  const [csv]=await Promise.all([p.waitForEvent('download'),p.locator('#exportCsv').click()]);
+  assert.equal(csv.suggestedFilename(),'pitchcheck-analysis.csv');
+  await p.getByRole('button',{name:'Vocal range',exact:true}).click();
+  await p.waitForFunction(()=>document.querySelector('#rangeLow').textContent==='A4');
+  await p.locator('#rangeMic').click();
+  await p.getByRole('button',{name:'Studio',exact:true}).click();
+  await p.setViewportSize({width:390,height:844});
+  await p.waitForTimeout(200);
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  assert.deepEqual(errors,[]);
+  console.log('PASS: upload, scoring, transport, history, drills, microphone/recording, CSV, range, mobile layout, no runtime errors');
+}finally{await browser?.close();server.close();await rm(dir,{recursive:true,force:true})}
