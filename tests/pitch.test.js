@@ -11,3 +11,39 @@ test('silence and out-of-reference do not get perfect scores',()=>{assert.equal(
 test('take offset aligns the comparison',()=>assert.equal(stats(frames(60,4,1),frames(60),{offset:-1}).score,100));
 test('key estimator avoids single-note guesses',()=>assert.equal(estimateKey(frames(60,50)),'—'));
 test('original melody creates playable WAV with expected timestamps',async()=>{const d=makeMelody([{midi:60,beats:1},{midi:64,beats:1}],120);assert.equal(d.duration,1);assert.equal(d.blob.type,'audio/wav');const data=new DataView(await d.blob.arrayBuffer());assert.equal(data.getUint32(24,true),24000);assert.equal(d.frames[0].hz,toHz(60));assert.equal(d.frames.find(x=>x.t>=.5).hz,toHz(64))});
+
+// Regression tests added by v1.0.1 audit.
+test('invalid or nonfinite detector inputs fail closed',()=>{
+  for(const args of [[new Float32Array(0),48000],[new Float32Array(4096),0],[new Float32Array(4096),48000,0],[new Float32Array(4096).fill(NaN),48000]]) {
+    const p=detectPitch(...args);assert.equal(p.hz,0);assert.ok(Number.isFinite(p.db));
+  }
+});
+test('range rejects repeated isolated excursions separated by silence',()=>{
+  const a=frames(60), b=[{t:.2,hz:toHz(84),clarity:1},{t:.24,hz:0,clarity:0},{t:.28,hz:toHz(84),clarity:1},{t:.55,hz:toHz(84),clarity:1}];
+  assert.deepEqual(stableRange([...a,...b]),{low:60,high:60});
+});
+test('reference coverage is independent of microphone cadence',()=>{
+  const ref=frames(60,100),take=Array.from({length:80},(_,i)=>({t:i*.05,hz:toHz(60),clarity:1}));
+  const result=stats(take,ref);assert.equal(result.score,100);assert.ok(result.coverage>=99);
+  assert.ok(Math.abs(result.voiced-4)<.1);
+});
+test('voiced time excludes long capture gaps and accounts for tempo scaling',()=>{
+  const p=[{t:0,hz:440,clarity:1},{t:.02,hz:440,clarity:1},{t:10,hz:440,clarity:1}];
+  const s=stats(p,[],{takeScale:.5});assert.ok(s.voiced<=.25);
+});
+test('default chromatic tuner distinguishes a 40-cent error from matched pitch',()=>{
+  assert.equal(stats(frames(60.4)).score,0);
+  assert.equal(stats(frames(60.15)).score,100);
+});
+test('silence in take reduces coverage rather than counting as in tune',()=>{
+  const ref=frames(60,100),take=ref.map((p,i)=>i>40&&i<90?{...p,hz:0}:p);
+  const s=stats(take,ref);assert.equal(s.score,100);assert.ok(s.coverage>=48&&s.coverage<=55);
+});
+test('melody rejects invalid tempo, notes, and excessive lengths',()=>{
+  for(const [notes,bpm] of [[[{midi:60,beats:1}],0],[[{midi:60,beats:-1}],80],[[{midi:NaN,beats:1}],80],[[{midi:60,beats:2000}],60]])assert.throws(()=>makeMelody(notes,bpm),RangeError);
+});
+test('rest frames are explicitly unvoiced and exact sample duration is returned',()=>{
+  const d=makeMelody([{midi:null,beats:1},{midi:60,beats:1}],91);
+  assert.equal(d.frames[0].hz,0);assert.equal(d.frames[0].clarity,0);
+  assert.equal(Math.round(d.duration*24000),Math.round(120/91*24000));
+});

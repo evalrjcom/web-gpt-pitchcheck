@@ -5,8 +5,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
   group: pages
   cancel-in-progress: true
@@ -35,21 +33,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
       - run: |
           mkdir -p _site
           cp index.html styles.css app.js pitch.js _site/
           touch _site/.nojekyll
+      # AUDIT: Package the static app even if Pages has not been enabled yet.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pitchcheck-static-site
+          path: _site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
   deploy:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/configure-pages@v5
       - name: Publish site
         id: deployment
         uses: actions/deploy-pages@v4

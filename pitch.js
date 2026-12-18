@@ -5,6 +5,10 @@ export const toHz = (midi,a4=440) => a4*2**((midi-69)/12);
 export const noteName = midi => Number.isFinite(midi) ? NAMES[((Math.round(midi)%12)+12)%12]+(Math.floor(Math.round(midi)/12)-1) : '—';
 export const clamp = (n,lo,hi) => Math.max(lo,Math.min(hi,n));
 export function detectPitch(input, sampleRate, floor=65, ceiling=1400) {
+  // AUDIT: Validate inputs before allocating arrays or computing lag bounds.
+  if (!input?.length || !Number.isFinite(sampleRate) || sampleRate<=0 ||
+      !Number.isFinite(floor) || !Number.isFinite(ceiling) || floor<=0 || ceiling<=floor)
+    return {hz:0,clarity:0,db:-160};
   // Box-filter decimation reduces CPU while retaining vocal fundamentals.
   const step=Math.max(1,Math.floor(sampleRate/12000)), rate=sampleRate/step;
   const n=Math.floor(input.length/step), x=new Float32Array(n);
@@ -12,8 +16,8 @@ export function detectPitch(input, sampleRate, floor=65, ceiling=1400) {
   for(let i=0;i<n;i++){let v=0;for(let k=0;k<step;k++)v+=input[i*step+k];x[i]=v/step;mean+=x[i]}
   mean/=n;for(let i=0;i<n;i++){x[i]-=mean;power+=x[i]*x[i]}
   const rms=Math.sqrt(power/n), db=20*Math.log10(Math.max(rms,1e-8));
-  if(db < -56 || !Number.isFinite(db)) return {hz:0,clarity:0,db};
-  const max=Math.min(Math.floor(rate/floor),Math.floor(n/2)-1), min=Math.max(2,Math.floor(rate/ceiling));
+  if(db < -56 || !Number.isFinite(db)) return {hz:0,clarity:0,db:Number.isFinite(db)?db:-160};
+  const max=Math.min(Math.ceil(rate/floor),Math.floor(n/2)-1), min=Math.max(2,Math.floor(rate/ceiling)-1);
   if(max<=min) return {hz:0,clarity:0,db};
   const d=new Float32Array(max+1);d[0]=1;let running=0;
   const width=n-max;
@@ -24,38 +28,69 @@ export function detectPitch(input, sampleRate, floor=65, ceiling=1400) {
   if(lag<0){let best=min;for(let t=min+1;t<=max;t++)if(d[t]<d[best])best=t;if(d[best]<.20)lag=best}
   if(lag<0) return {hz:0,clarity:0,db};
   const a=d[lag-1],b=d[lag],c=d[lag+1];let fine=lag;
-  if(lag>min && lag<max && Math.abs(a-2*b+c)>1e-9)fine=lag+clamp((a-c)/(2*(a-2*b+c)),-.5,.5);
+  if(lag>1 && lag<max && Math.abs(a-2*b+c)>1e-9)fine=lag+clamp((a-c)/(2*(a-2*b+c)),-.5,.5);
   const hz=rate/fine;
   return hz>=floor*.99&&hz<=ceiling*1.01?{hz,clarity:1-b,db}:{hz:0,clarity:0,db};
 }
-export function nearestFrame(frames,t,maxGap=.065){
-  if(!frames.length) return null;
-  let lo=0,hi=frames.length-1;
+// AUDIT: Binary-search helpers keep long timelines efficient and avoid false
+// matches beyond the actual temporal support of either recording.
+export function lowerBound(frames,t){
+  let lo=0,hi=frames.length;
   while(lo<hi){const mid=(lo+hi)>>1;if(frames[mid].t<t)lo=mid+1;else hi=mid}
-  const a=frames[lo],b=frames[lo-1],p=b&&Math.abs(b.t-t)<Math.abs(a.t-t)?b:a;
-  return Math.abs(p.t-t)<=maxGap?p:null;
+  return lo;
 }
+export function nearestFrame(frames,t,maxGap=.065){
+  if(!frames.length || !Number.isFinite(t) || maxGap<0) return null;
+  const i=lowerBound(frames,t),a=frames[i],b=frames[i-1];
+  const p=!a?b:!b?a:Math.abs(b.t-t)<Math.abs(a.t-t)?b:a;
+  return p&&Math.abs(p.t-t)<=maxGap?p:null;
+}
+const valid = p => Number.isFinite(p?.hz)&&p.hz>0&&Number.isFinite(p.t);
 export function stableRange(frames,a4=440){
-  const counts=new Map();
-  for(const p of frames)if(p.hz>0&&p.clarity>=.8){const n=Math.round(toMidi(p.hz,a4));counts.set(n,(counts.get(n)||0)+1)}
-  const stable=[...counts].filter(([,count])=>count>=3).map(([note])=>note);
-  return stable.length?{low:Math.min(...stable),high:Math.max(...stable)}:null;
-}
-export function stats(take,ref=[],{a4=440,tolerance=50,offset=0,target=null}={}){
-  let matched=0,total=0,sum=0,voiced=0;const covered=new Set();
-  const countRef=ref.filter(p=>p.hz>0).length;
-  for(const p of take){
-    if(!(p.hz>0))continue;voiced++;
-    const m=toMidi(p.hz,a4);let expected;
-    if(ref.length){const r=nearestFrame(ref,p.t+offset);if(!r||!r.hz)continue;expected=toMidi(r.hz,a4);covered.add(r.t)}
-    else expected=target??Math.round(m);
-    const error=Math.abs((m-expected)*100);sum+=error;total++;if(error<=tolerance)matched++;
+  // AUDIT: Require three consecutive readings, not three isolated glitches.
+  let last=null,run=0,lastTime=-Infinity,low=Infinity,high=-Infinity;
+  for(const p of frames){
+    if(!valid(p)||p.clarity<.8){last=null;run=0;continue}
+    const n=Math.round(toMidi(p.hz,a4));
+    run=n===last && p.t>=lastTime && p.t-lastTime<=.14?run+1:1;
+    last=n;lastTime=p.t;
+    if(run>=3){low=Math.min(low,n);high=Math.max(high,n)}
   }
-  return {score:total?100*matched/total:null,mae:total?sum/total:null,coverage:countRef?100*covered.size/countRef:null,voiced:voiced*.04,range:stableRange(take,a4),compared:total};
+  return Number.isFinite(low)?{low,high}:null;
+}
+export function stats(take,ref=[],{a4=440,tolerance=25,offset=0,target=null,takeScale=1}={}){
+  // AUDIT: Measure voiced time from timestamps; cap gaps to avoid counting
+  // backgrounded tabs as singing. The reference grid, not microphone frame
+  // count, determines coverage, making it independent of display refresh rate.
+  let matched=0,total=0,sum=0,voiced=0,covered=0,countRef=0;
+  const scale=Number.isFinite(takeScale)&&takeScale>0?takeScale:1;
+  for(let i=0;i<take.length;i++){
+    const p=take[i];if(!valid(p))continue;
+    const dt=take[i+1]?take[i+1].t-p.t:take[i-1]?p.t-take[i-1].t:.04*scale;
+    voiced+=Math.min(.10,Math.max(0,dt/scale));
+  }
+  const scorePair=(p,expected)=>{
+    const error=Math.abs((toMidi(p.hz,a4)-expected)*100);
+    sum+=error;total++;if(error<=tolerance)matched++;
+  };
+  if(ref.length){
+    for(const r of ref){
+      if(!valid(r))continue;countRef++;
+      // Sample nearest take frame at each reference time (including silence).
+      const p=nearestFrame(take,r.t-offset,Math.min(.08,.055*scale+.015));
+      if(!valid(p))continue;covered++;scorePair(p,toMidi(r.hz,a4));
+    }
+  }else{
+    for(const p of take)if(valid(p)){
+      const m=toMidi(p.hz,a4);scorePair(p,target??Math.round(m));
+    }
+  }
+  return {score:total?100*matched/total:null,mae:total?sum/total:null,
+    coverage:countRef?100*covered/countRef:null,voiced,range:stableRange(take,a4),compared:total};
 }
 export function estimateKey(points,a4=440){
   const hist=Array(12).fill(0);let count=0;
-  for(const p of points)if(p.hz>0){hist[((Math.round(toMidi(p.hz,a4))%12)+12)%12]++;count++}
+  for(const p of points)if(valid(p)){hist[((Math.round(toMidi(p.hz,a4))%12)+12)%12]++;count++}
   if(count<20||hist.filter(x=>x>0).length<3)return '—';
   const profiles=[[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],[6.33,2.68,3.52,5.38,2.6,3.53,2.54,4.75,3.98,2.69,3.34,3.17]];
   const corr=(a,b)=>{const ma=a.reduce((x,y)=>x+y,0)/12,mb=b.reduce((x,y)=>x+y,0)/12;let dot=0,aa=0,bb=0;for(let i=0;i<12;i++){const x=a[i]-ma,y=b[i]-mb;dot+=x*y;aa+=x*x;bb+=y*y}return dot/Math.sqrt(aa*bb||1)};
@@ -71,10 +106,29 @@ export function wavBlob(samples,rate){
   return new Blob([buffer],{type:'audio/wav'});
 }
 export function makeMelody(notes,bpm=85,a4=440,rate=24000){
-  const beat=60/bpm, duration=notes.reduce((s,n)=>s+n.beats*beat,0), samples=new Float32Array(Math.ceil(duration*rate)),frames=[];
-  let cursor=0;
-  for(const n of notes){const length=Math.round(n.beats*beat*rate),hz=n.midi==null?0:toHz(n.midi,a4);for(let k=0;k<length&&cursor+k<samples.length;k++){const t=k/rate,env=Math.min(1,t/.035,(length-k)/rate/.06);if(hz)samples[cursor+k]=.30*Math.max(0,env)*(Math.sin(2*Math.PI*hz*t)+.22*Math.sin(4*Math.PI*hz*t)+.06*Math.sin(6*Math.PI*hz*t))}cursor+=length}
-  let t=0,index=0,boundary=notes[0]?.beats*beat||0;
-  while(t<duration){while(t>=boundary&&index<notes.length-1){index++;boundary+=notes[index].beats*beat}const n=notes[index];frames.push({t,hz:n?.midi==null?0:toHz(n.midi,a4),clarity:1,db:-14});t+=.04}
+  // AUDIT: Reject invalid or oversized exercises; use integer sample boundaries
+  // and derive frame times from those same boundaries (no accumulated drift).
+  if(!Array.isArray(notes)||!Number.isFinite(bpm)||bpm<=0||!Number.isFinite(a4)||a4<=0||
+    !Number.isInteger(rate)||rate<8000||rate>96000||
+    notes.some(n=>!n||!Number.isFinite(n.beats)||n.beats<=0||
+      (n.midi!=null&&(!Number.isFinite(n.midi)||n.midi<0||n.midi>127))))
+    throw new RangeError('Invalid melody parameters');
+  const beat=60/bpm,seconds=notes.reduce((s,n)=>s+n.beats*beat,0);
+  if(seconds>900||seconds*rate>24e6)throw new RangeError('Melody is too long');
+  const boundaries=[0];let cumulative=0;
+  for(const n of notes){cumulative+=n.beats*beat;boundaries.push(Math.round(cumulative*rate))}
+  const samples=new Float32Array(boundaries.at(-1)),frames=[],duration=samples.length/rate;
+  const hzAt=n=>n?.midi==null?0:toHz(n.midi,a4);
+  for(let j=0;j<notes.length;j++){
+    const start=boundaries[j],length=boundaries[j+1]-start,hz=hzAt(notes[j]);
+    if(!hz)continue;
+    for(let k=0;k<length;k++){const t=k/rate,env=Math.min(1,t/.035,(length-k)/rate/.06);
+      samples[start+k]=.30*Math.max(0,env)*(Math.sin(2*Math.PI*hz*t)+(2*hz<rate/2?.22*Math.sin(4*Math.PI*hz*t):0)+(3*hz<rate/2?.06*Math.sin(6*Math.PI*hz*t):0))}
+  }
+  let index=0;
+  for(let i=0;i*.04<duration;i++){
+    const t=i*.04;while(index<notes.length-1&&t*rate>=boundaries[index+1])index++;
+    const hz=hzAt(notes[index]);frames.push({t,hz,clarity:hz?1:0,db:hz?-14:-160});
+  }
   return {blob:wavBlob(samples,rate),frames,duration};
 }

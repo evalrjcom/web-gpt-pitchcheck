@@ -50,3 +50,7 @@ The runtime is dependency-free. To run browser smoke tests locally, install Play
 ## Project limitations
 
 A monophonic detector may follow an instrument instead of the vocalist in a dense mix, and may make octave errors on some timbres. Pitch score is not a measure of artistry, healthy technique, timing expressiveness or musical skill. Prefer comfortable singing and use the results as feedback rather than a grade.
+
+## v1.0.1 audit
+
+See [AUDIT.md](AUDIT.md) for corrected defects, inline audit comment locations, regression tests and follow-up priorities. Pitch matching now uses the reference sampling grid for coverage, and default pitch tolerance is ±25 cents. Capture stops when a tab is backgrounded to prevent gaps and unintended recording.

@@ -31,6 +31,15 @@ try{
   await p.locator('#takeInput').setInputFiles(reference);
   await p.waitForFunction(()=>document.querySelector('#takeName').textContent==='ref.wav');
   assert.ok(Number(await p.locator('#matchScore').innerText())>=95);
+  // AUDIT: Persisting zero latency must survive a reload; restore the test setting
+  // afterward without losing the newly uploaded session.
+  await p.locator('#settingsOpen').click();
+  await p.locator('#latency').fill('0');await p.locator('#latency').press('Tab');
+  assert.equal(await p.locator('#latency').inputValue(),'0');
+  await p.locator('#settings').getByRole('button',{name:'Close settings'}).click();
+  await p.locator('#seek').fill('9999');
+  assert.ok(Number(await p.locator('#seek').inputValue())<=4.01);
+  await p.locator('#rewind').click();
   await p.locator('#play').click();
   await p.waitForFunction(()=>document.querySelector('#play').textContent==='Ⅱ');
   await p.locator('#stop').click();
@@ -53,6 +62,16 @@ try{
   await p.setViewportSize({width:390,height:844});
   await p.waitForTimeout(200);
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  // AUDIT: No stale recorder callback, stale take, or inherited offset after reset.
+  await p.locator('#offset').fill('2');await p.locator('#offset').press('Tab');
+  p.once('dialog',d=>d.accept());
+  await p.locator('#resetSession').click();
+  assert.equal(await p.locator('#offset').inputValue(),'0');
+  assert.equal(await p.locator('#takeName').innerText(),'Ready to sing');
+  assert.equal(await p.locator('#downloadTake').isDisabled(),true);
+  await p.reload();
+  await p.locator('#settingsOpen').click();
+  assert.equal(await p.locator('#latency').inputValue(),'0');
   assert.deepEqual(errors,[]);
   console.log('PASS: upload, scoring, transport, history, drills, microphone/recording, CSV, range, mobile layout, no runtime errors');
 }finally{await browser?.close();server.close();await rm(dir,{recursive:true,force:true})}
