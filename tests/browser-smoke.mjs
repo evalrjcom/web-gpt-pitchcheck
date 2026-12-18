@@ -51,8 +51,12 @@ try{
   assert.match(await p.locator('#referenceName').innerText(),/Single-note/);
   await p.locator('#record').click();
   await p.waitForFunction(()=>document.querySelector('#currentNote').textContent==='A4',{},{timeout:10000});
+  // Allow actual audio packets to encode before finishing; a zero-duration take
+  // correctly has no downloadable audio.
+  await p.waitForFunction(()=>document.querySelector('#clock').textContent.startsWith('0:01'));
   await p.locator('#record').click();
-  await p.waitForFunction(()=>!document.querySelector('#downloadTake').disabled);
+  await p.waitForFunction(()=>!document.querySelector('#record').disabled);
+  assert.equal(await p.locator('#downloadTake').isDisabled(),false);
   const [csv]=await Promise.all([p.waitForEvent('download'),p.locator('#exportCsv').click()]);
   assert.equal(csv.suggestedFilename(),'pitchcheck-analysis.csv');
   await p.getByRole('button',{name:'Vocal range',exact:true}).click();

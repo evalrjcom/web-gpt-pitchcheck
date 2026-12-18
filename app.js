@@ -90,7 +90,7 @@ on('seek','input',e=>seekTo(Number(e.target.value)));
 function updateTransport(){
   const t=currentTime();if(!player().paused||state.recording)state.position=t;
   $('clock').textContent=formatTime(t)+' / '+formatTime(Math.max(mediaDuration(),state.recording?t:0));$('seek').max=duration();$('seek').value=Math.min(t,duration());$('seek').disabled=state.recording;
-  $('play').textContent=player().paused?'▶':'Ⅱ';$('play').setAttribute('aria-label',player().paused?'Play selected audio':'Pause audio');$('play').disabled=busy();$('record').disabled=state.startingRecord||state.finalizing;$('resetSession').disabled=busy();$('offset').disabled=busy();
+  $('play').textContent=player().paused?'▶':'Ⅱ';$('play').setAttribute('aria-label',player().paused?'Play selected audio':'Pause audio');$('play').disabled=busy();$('record').disabled=state.startingRecord||state.finalizing;$('stop').disabled=state.startingRecord||state.finalizing;$('resetSession').disabled=busy();$('offset').disabled=busy();
   $('record').classList.toggle('recording',state.recording);$('record').innerHTML='<span></span> '+(state.recording?'Finish':'Record');
   $('speed').disabled=busy();$('listenTrack').disabled=busy();$('loop').disabled=busy();
 }
@@ -132,10 +132,13 @@ async function startRecord(){
             state.takeBlob=blob;state.takeUrl=URL.createObjectURL(blob);takeAudio.src=state.takeUrl;
             takeAudio.volume=Number($('volume').value);takeAudio.playbackRate=speed()/state.takeScale;takeAudio.loop=$('loop').checked;
             $('downloadTake').disabled=false;
+          }else{
+            // AUDIT: A very short capture may encode no audio; report it instead of waiting silently.
+            toast('Recording was too short to encode audio. Hold a note longer and try again.');
           }
           state.recorder=null;state.finalizing=false;updateTransport();
         };
-        rec.onerror=()=>{if(generation!==state.recordGeneration)return;state.recorder=null;state.finalizing=false;stopRecord();updateTransport();toast('Audio recording failed; retained pitch readings.');};
+        rec.onerror=()=>{if(generation!==state.recordGeneration)return;++state.recordGeneration;state.recorder=null;state.finalizing=false;stopRecord();updateTransport();toast('Audio recording failed; retained pitch readings.');};
         rec.start(200);started=performance.now();
       }catch(e){state.recorder=null;toast('Audio recording unavailable; pitch tracking continues.')}
     }else toast('Audio recording unsupported; pitch tracking continues.');
@@ -154,8 +157,9 @@ function stopRecord(){
   state.takeDuration=state.refUrl?Math.min(state.refDuration,refAudio.currentTime):Math.max(0,(performance.now()-state.recordStart)/1000);
   state.position=state.takeDuration;state.recording=false;refAudio.pause();refAudio.loop=$('loop').checked;
   $('takeName').textContent='Microphone take · '+formatTime(state.takeDuration);
-  if(state.recorder&&state.recorder.state!=='inactive'){
-    state.finalizing=true;try{state.recorder.stop()}catch{state.finalizing=false;state.recorder=null}
+  if(state.recorder){
+    // Even an inactive recorder can still have a queued final dataavailable/stop event.
+    state.finalizing=true;if(state.recorder.state!=='inactive')try{state.recorder.stop()}catch{++state.recordGeneration;state.finalizing=false;state.recorder=null}
   }
   updateStats();updateTransport();draw();toast('Take finished. Review the timeline or save your results.');
 }

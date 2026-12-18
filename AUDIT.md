@@ -40,3 +40,7 @@ Inline `AUDIT:` comments identify important changes. All source changes are in t
 6. **P2:** Optional local-only ONNX/WASM vocal isolation and multi-pitch tracking; evaluate CPU, memory and licensing before enabling.
 7. **P2:** Service-worker offline installation, IndexedDB project storage with explicit microphone-audio retention controls, accessible keyboard shortcuts and chart text alternatives.
 8. **P3:** Import user-owned MIDI, editable note target curves and generated interval exercises, personalized difficulty and transposition. Any YouTube-derived audio requires authorized access and/or user-provided files; avoid unauthorized downloading.
+
+### Follow-up from CI
+
+The expanded smoke suite originally ended the fake microphone take as soon as one pitch reading appeared, before a browser recorder necessarily emitted audio packets. A short, empty recording now reports that limitation explicitly; finalization stays guarded until the recorder stop event. The smoke suite waits for one second of real capture before validating the exported audio.
