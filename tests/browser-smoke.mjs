@@ -11,8 +11,8 @@ for(const [path,notes] of [[reference,[69,71,72,69]],[mic,[69,69,69,69]]]){
   const sample=makeMelody(notes.map(midi=>({midi,beats:2})),120,440,48000);
   await writeFile(path,Buffer.from(await sample.blob.arrayBuffer()));
 }
-const allowed=new Set(['/index.html','/styles.css','/app.js','/pitch.js']);
-const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript'};
+const allowed=new Set(['/index.html','/styles.css','/app.js','/pitch.js','/audio-tools.js','/pitch-worker.js','/mic-worklet.js','/project-store.js','/sw.js','/manifest.webmanifest','/icon.svg','/icon-192.png','/icon-512.png']);
+const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json'};
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://127.0.0.1').pathname.replace(/^\/$/,'/index.html');
   if(!allowed.has(path)){res.writeHead(404);res.end();return}
@@ -30,6 +30,18 @@ try{
   await p.waitForFunction(()=>document.querySelector('#referenceName').textContent==='ref.wav');
   await p.locator('#takeInput').setInputFiles(reference);
   await p.waitForFunction(()=>document.querySelector('#takeName').textContent==='ref.wav');
+  assert.ok(Number(await p.locator('#matchScore').innerText())>=95);
+  // Verify the actual wave canvas and A-B bounded synchronized playback.
+  assert.ok(await p.locator('#waveCanvas').isVisible());
+  await p.locator('#listenTrack').selectOption('both');
+  await p.locator('#loopA').fill('0.2');await p.locator('#loopB').fill('0.8');await p.locator('#abLoop').check();
+  await p.locator('#play').click();await p.waitForTimeout(1500);
+  assert.ok(Number(await p.locator('#seek').inputValue())<1.0);
+  await p.locator('#stop').click();await p.locator('#abLoop').uncheck();
+  await p.locator('#saveProject').click();await p.getByRole('button',{name:'History',exact:true}).click();
+  await p.locator('#projectList .project-row').first().waitFor();
+  p.once('dialog',d=>d.accept());await p.locator('#projectList').getByRole('button',{name:'Open',exact:true}).click();
+  assert.equal(await p.locator('#referenceName').innerText(),'ref.wav');
   assert.ok(Number(await p.locator('#matchScore').innerText())>=95);
   // AUDIT: Persisting zero latency must survive a reload; restore the test setting
   // afterward without losing the newly uploaded session.
@@ -76,6 +88,11 @@ try{
   await p.reload();
   await p.locator('#settingsOpen').click();
   assert.equal(await p.locator('#latency').inputValue(),'0');
+  await p.locator('#settings').getByRole('button',{name:'Close settings'}).click();
+  await p.waitForFunction(()=>!!navigator.serviceWorker.controller);
+  await ctx.setOffline(true);await p.reload();await p.locator('#demoBtn').click();
+  assert.match(await p.locator('#referenceName').innerText(),/Sunrise/);
+  await ctx.setOffline(false);
   assert.deepEqual(errors,[]);
   console.log('PASS: upload, scoring, transport, history, drills, microphone/recording, CSV, range, mobile layout, no runtime errors');
 }finally{await browser?.close();server.close();await rm(dir,{recursive:true,force:true})}

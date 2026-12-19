@@ -54,3 +54,14 @@ A monophonic detector may follow an instrument instead of the vocalist in a dens
 ## v1.0.1 audit
 
 See [AUDIT.md](AUDIT.md) for corrected defects, inline audit comment locations, regression tests and follow-up priorities. Pitch matching now uses the reference sampling grid for coverage, and default pitch tolerance is ±25 cents. Capture stops when a tab is backgrounded to prevent gaps and unintended recording.
+
+## v1.1.0 — Efficiency and effectiveness release
+
+- **Worker analysis:** file pitch mapping runs in a dedicated Worker with progress and immediate cancellation. AudioWorklet captures timestamped live windows every 40 ms and a separate Worker computes YIN/harmonic estimates. Older browsers fall back to analyser sampling if AudioWorklet is unavailable.
+- **Pitch accuracy:** guarded harmonic evidence checks possible missed fundamentals without simply halving valid pure tones. Synthetic regression tests cover dominant harmonics; real-vocal benchmarking is still needed.
+- **Measure latency:** in Settings, use speakers at a comfortable level in a quiet room. The microphone records a short swept tone and normalized correlation estimates acoustic round-trip delay. Low-confidence measurements are rejected; headphones and Bluetooth device changes may require manual adjustment/recalibration. No audio is uploaded.
+- **Offline and projects:** after the first successful online visit, the service worker caches the app shell and DSP modules. Install using a supported browser's home-screen/install control. Save local project stores audio blobs, analysis and waveform data in IndexedDB only when explicitly requested. Open/delete from History. Browser storage quotas and eviction still apply. Close all app tabs and reopen after an update to activate its new offline cache.
+- **Transport:** waveform lanes, individual reference/take levels, synchronized Both mode, manual take offset, and A–B selection looping during playback. Reference timeline is the master clock when both tracks are playing. iOS may restrict HTML media volume controls. Record still starts from the beginning and does not repeat A–B.
+- **Tests:** 49 deterministic unit tests plus browser integration coverage for worker uploads, synthetic microphone, A–B playback, persistence, and offline startup. Physical latency and installed PWA behavior require device checks.
+
+This release implements only the five previously recommended efficiency/effectiveness improvements; AI vocal isolation, new scoring/training concepts and other innovation backlog items remain separate.

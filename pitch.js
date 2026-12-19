@@ -29,8 +29,18 @@ export function detectPitch(input, sampleRate, floor=65, ceiling=1400) {
   if(lag<0) return {hz:0,clarity:0,db};
   const a=d[lag-1],b=d[lag],c=d[lag+1];let fine=lag;
   if(lag>1 && lag<max && Math.abs(a-2*b+c)>1e-9)fine=lag+clamp((a-c)/(2*(a-2*b+c)),-.5,.5);
-  const hz=rate/fine;
-  return hz>=floor*.99&&hz<=ceiling*1.01?{hz,clarity:1-b,db}:{hz:0,clarity:0,db};
+  let hz=rate/fine,clarity=1-b;
+  // Check spectral support for a missed fundamental below a strong second harmonic.
+  // Hann-windowed projections avoid mistaking leakage from a pure sinusoid for a subharmonic.
+  const amplitude=f=>{let re=0,im=0;const angle=2*Math.PI*f/rate;for(let i=0;i<n;i++){const v=x[i]*(.5-.5*Math.cos(2*Math.PI*i/Math.max(1,n-1)));re+=v*Math.cos(angle*i);im+=v*Math.sin(angle*i)}return Math.hypot(re,im)};
+  if(hz/2>=floor && fine*2<max && clarity>.8){
+    const half=hz/2,main=amplitude(hz),fundamental=amplitude(half),third=amplitude(half*3);
+    const periodic=d[Math.round(fine*2)]??1;
+    if(main>0 && fundamental>main*.12 && (fundamental>main*.28||third>main*.06) && periodic<.20 && periodic<=b+.05){
+      hz=half;clarity=1-periodic;
+    }
+  }
+  return hz>=floor*.99&&hz<=ceiling*1.01?{hz,clarity,db}:{hz:0,clarity:0,db};
 }
 // AUDIT: Binary-search helpers keep long timelines efficient and avoid false
 // matches beyond the actual temporal support of either recording.
