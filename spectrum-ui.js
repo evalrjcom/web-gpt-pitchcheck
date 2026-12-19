@@ -8,7 +8,7 @@ export function createSpectrumStudio(api){
   const isLive=()=>['live','liveCompare'].includes($('spectrumSource').value);
   const wantsLive=()=>!frozen&&(isLive()||$('heatSource').value==='live');
   let lastDraw=0,dirty=true,heatValue=null,heatSize='',renderedBlob=null,renderedSource=null,previewUrl=null,processing=false,version=0;
-  const set=(key,value,now=performance.now())=>{if(key==='live'){if(frozen)return;history.push(value,now);liveNow=now;}values[key]=value;dirty=true;if(key==='take'){invalidate()}if(api.visible())draw()};
+  const set=(key,value,now=performance.now())=>{if(key==='live'){if(frozen)return;history.push(value,now);liveNow=now;}values[key]=value;dirty=true;if(key==='take'){invalidate()}if(api.visible())draw(key!=='live')};
   function invalidate(){version++;renderedBlob=null;renderedSource=null;audio.pause();audio.removeAttribute('src');if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=null;$('exportPolished').disabled=true;$('renderStatus').textContent='';}
   function plotSize(c){const w=c.clientWidth,h=c.clientHeight;if(w<40||h<30)return null;const dpr=Math.min(2,devicePixelRatio||1);if(c.width!==Math.round(w*dpr)||c.height!==Math.round(h*dpr)){c.width=Math.round(w*dpr);c.height=Math.round(h*dpr)}const ctx=c.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);return {ctx,w,h}}
   function drawSpectrum(){
@@ -32,7 +32,7 @@ export function createSpectrumStudio(api){
   function drawHeat(){
     const b=plotSize(heat);if(!b)return;const{ctx:g,w,h}=b,val=values[$('heatSource').value];if($('heatSource').value==='live'){drawLiveHeat(g,w,h);return}const size=w+'x'+h;if(heatValue===val&&heatSize===size)return;heatValue=val;heatSize=size;const left=43,bottom=23,pw=w-left-8,ph=h-bottom-8;
     g.fillStyle='#10151f';g.fillRect(0,0,w,h);
-    if(!val?.spectrogram?.length){g.fillStyle='#9aa8ba';g.font='12px system-ui';g.textAlign='center';g.fillText('Spectrogram appears after audio analysis',w/2,h/2);g.textAlign='left';return}
+    if(!val?.spectrogram?.length||val.silent){g.fillStyle='#9aa8ba';g.font='12px system-ui';g.textAlign='center';g.fillText(val?.silent?'No measurable signal':'Spectrogram appears after audio analysis',w/2,h/2);g.textAlign='left';return}
     const all=val.spectrogram,peak=Math.max(-120,...val.line.filter(Number.isFinite)),n=all.length;
     for(let t=0;t<n;t++)for(let i=0;i<BINS;i++){const v=all[t][i];if(v===null)continue;const u=Math.max(0,Math.min(1,(v-peak+65)/65));g.fillStyle=`hsl(${240-205*u} ${50+40*u}% ${8+55*u}%)`;g.fillRect(left+t*pw/n,8+(BINS-1-i)*ph/BINS,Math.ceil(pw/n)+.2,Math.ceil(ph/BINS)+.2)}
     g.fillStyle='#8b9aaf';g.font='10px system-ui';g.textAlign='left';for(const f of [50,200,1000,5000,20000]){const y=8+(1-Math.log(f/20)/Math.log(1000))*ph;g.fillText(f>=1000?f/1000+'k':f,8,Math.min(h-25,Math.max(10,y)))}
@@ -49,7 +49,7 @@ export function createSpectrumStudio(api){
   function drawMetrics(){
     const reference=values.ref,take=values.take,mode=$('spectrumSource').value,current=isLive()?values.live:mode==='ref'?reference:mode==='take'?take:take||reference;
     for(const [id,v] of [['specPeak',current?.peak],['specRms',current?.rms],['specCrest',current?.crest],['specCentroid',current?.centroid]])$(id).textContent=fmt(v,id==='specCentroid'?0:1,id==='specCentroid'?' Hz':id==='specCrest'?' dB':' dBFS');
-    $('specDominant').textContent=fmt(current&&!current.silent?current.dominantHz:null,0,' Hz');
+    $('specDominant').textContent=fmt(current&&!current.silent&&current.dominantHz>0?current.dominantHz:null,0,' Hz');
     $('liveToolbar').hidden=!isLive()&&$('heatSource').value!=='live';
     $('liveLevel').hidden=!isLive();
     $('liveMeter').style.width=Math.max(0,Math.min(100,((current?.rms??-60)+60)/60*100))+'%';
@@ -65,16 +65,18 @@ export function createSpectrumStudio(api){
       for(const [key,v] of [['ref',reference],[isLive()?'live':'take',bandTake]]){const line=document.createElement('div');line.className='band-line';const fill=document.createElement('i');fill.style.width=(v?.bands[i]||0)+'%';fill.style.background=color[key];line.append(fill);const amount=document.createElement('span');amount.textContent=v?fmt(v.bands[i],1,'%'):'—';line.append(amount);bars.append(line)}
       const delta=document.createElement('span'),d=deltas[i].delta;delta.className='band-delta';delta.textContent=d==null?'—':(d>0?'+':'')+fmt(d,1,' dB');row.append(label,bars,delta);rows.append(row)
     }
-    const compare=$('singerComparison');compare.replaceChildren();
+    // AUDIT: Live comparison uses the same source in curve, bands, metrics and notes.
+    const compare=$('singerComparison');compare.replaceChildren();$('singerTakeHeading').textContent=isLive()?'Live microphone':'Your take';
     for(const [label,key,suffix,d] of [['Sample peak','peak',' dBFS',1],['Average RMS','rms',' dBFS',1],['Crest factor','crest',' dB',1],['Spectral centroid','centroid',' Hz',0]]){
-      const tr=document.createElement('tr');for(const value of [label,fmt(reference?.[key],d,suffix),fmt(take?.[key],d,suffix)]){const td=document.createElement('td');td.textContent=value;tr.append(td)}compare.append(tr)
+      const tr=document.createElement('tr');for(const value of [label,fmt(reference?.[key],d,suffix),fmt(bandTake?.[key],d,suffix)]){const td=document.createElement('td');td.textContent=value;tr.append(td)}compare.append(tr)
     }
     const info=$('engineeringNotes');info.replaceChildren();const notes=[];
     if(!current)notes.push('Upload an isolated singer’s vocal and your take to compare tonal balance.');
     else{
       if(current.clipping>.01||current.peak>-.1)notes.push('Peak near full scale: lower the recording gain before the next take; clipping cannot reliably be undone.');
       if(current.bands[0]>8)notes.push('Substantial low-frequency energy: audition a gentle 60–100 Hz high-pass filter to reduce rumble.');
-      if(reference&&take){const d=bandDelta(take,reference);if(d[4].delta!=null&&d[4].delta<-3)notes.push('Your take has less relative 2–5 kHz energy. Try a small presence boost and compare at matched loudness.');if(d[5].delta!=null&&d[5].delta>3)notes.push('Your take has more relative 5–8 kHz energy. Check harsh consonants before adding brightness.');if(take.crest>reference.crest+4)notes.push('Your take has more peak-to-average variation. Gentle compression may help even out the level.')}
+      if(reference&&bandTake){const d=deltas;if(d[4].delta!=null&&d[4].delta<-3)notes.push('Your take has less relative 2–5 kHz energy. Try a small presence boost and compare at matched loudness.');if(d[5].delta!=null&&d[5].delta>3)notes.push('Your take has more relative 5–8 kHz energy. Check harsh consonants before adding brightness.');if(bandTake.crest>reference.crest+4)notes.push('Your take has more peak-to-average variation. Gentle compression may help even out the level.')}
+      if(current.silent)notes.push('No meaningful signal in this window. Sing or speak to begin analysis.');
       if(!notes.length)notes.push('No major flag under these simple heuristics. Listen critically; tone and dynamics depend on the song, register and mic position.');
     }
     for(const text of notes){const li=document.createElement('li');li.textContent=text;info.append(li)}
@@ -90,9 +92,9 @@ export function createSpectrumStudio(api){
   $('specMic').addEventListener('click',async()=>{if(!api.micActive())selectLive();$('specMic').disabled=true;try{await api.toggleMic()}finally{$('specMic').disabled=false;draw(true)}});
   async function render(){
     const source=api.takeBlob();if(!source){api.notify('Record or upload your voice first.');return}if(processing||api.busy())return;
-    api.pause();const token=++version;processing=true;$('renderPolished').disabled=true;$('exportPolished').disabled=true;$('renderStatus').textContent='Rendering non-destructive preview…';
+    api.pause();invalidate();const token=++version;processing=true;$('renderPolished').disabled=true;$('exportPolished').disabled=true;$('renderStatus').textContent='Rendering non-destructive preview…';
     try{const context=api.audioContext();
-      const input=await context.decodeAudioData(await source.arrayBuffer());if(input.duration>300)throw Error('Preview is limited to five minutes. Trim or upload a shorter take.');
+      const input=await context.decodeAudioData(await source.arrayBuffer());if(token!==version||api.takeBlob()!==source)return;if(input.duration>300||input.length*input.numberOfChannels>32e6)throw Error('Preview is limited to five minutes and 32 million decoded samples. Trim or upload a shorter take.');
       const O=window.OfflineAudioContext||window.webkitOfflineAudioContext;if(!O)throw Error('Offline audio rendering not supported.');
       const c=new O(input.numberOfChannels,input.length,input.sampleRate),src=c.createBufferSource();src.buffer=input;
       const hp=c.createBiquadFilter();hp.type='highpass';hp.frequency.value=Number($('mixHP').value);hp.Q.value=.707;
@@ -108,8 +110,8 @@ export function createSpectrumStudio(api){
   }
   $('renderPolished').addEventListener('click',render);
   $('exportPolished').addEventListener('click',()=>{if(renderedBlob&&renderedSource===api.takeBlob())api.download(renderedBlob,'pitchcheck-studio-preview.wav')});
-  audio.addEventListener('play',api.pause);for(const id of ['mixHP','mixPresence','mixAir','mixThreshold','mixNormalize'])$(id).addEventListener('change',invalidate);
-  for(const id of ['mixHP','mixPresence','mixAir','mixThreshold'])$(id).addEventListener('input',()=>$(id+'Value').textContent=$(id).value+(id==='mixHP'?' Hz':' dB'));
+  audio.addEventListener('play',api.pause);$('mixNormalize').addEventListener('change',invalidate);
+  for(const id of ['mixHP','mixPresence','mixAir','mixThreshold'])$(id).addEventListener('input',()=>{invalidate();$(id+'Value').textContent=$(id).value+(id==='mixHP'?' Hz':' dB')});
   if(typeof ResizeObserver!=='undefined')new ResizeObserver(()=>draw(true)).observe(canvas);else window.addEventListener('resize',()=>draw(true));
   return {set,draw,enter,wantsLive,stop:()=>audio.pause(),micOff:()=>{resetLive();draw(true)},clear:()=>{values.ref=values.take=null;resetLive();invalidate();draw(true)}};
 }

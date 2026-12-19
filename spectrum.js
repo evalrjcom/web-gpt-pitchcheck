@@ -15,10 +15,12 @@ export const dbPower=p=>10*Math.log10(Math.max(EPS,p));
 export const dbAmplitude=a=>20*Math.log10(Math.max(1e-8,a));
 export const logFrequency=i=>FREQ_MIN*(FREQ_MAX/FREQ_MIN)**(i/BINS);
 export function fftPower(input,rate,n=4096,offset=0){
-  if(!Number.isFinite(rate)||rate<=0||n<32||(n&(n-1)))throw Error('Invalid FFT parameters');
+  if(!Number.isFinite(rate)||rate<=0||!Number.isInteger(n)||n<32||n>32768||(n&(n-1))||!Number.isInteger(offset)||offset<0||!input?.length)throw Error('Invalid FFT parameters');
+  // AUDIT: Window actual samples of short clips, then zero-pad; avoid attenuating their first milliseconds.
+  const length=Math.min(n,Math.max(0,input.length-offset));if(!length)throw Error('Empty FFT window');
   const r=new Float64Array(n),im=new Float64Array(n);let windowPower=0;
   for(let i=0,j=0;i<n;i++){
-    const w=.5-.5*Math.cos(2*Math.PI*i/(n-1));windowPower+=w*w;const x=input[offset+i];r[j]=(Number.isFinite(x)?x:0)*w;
+    const w=i>=length?0:length<3?1:.5-.5*Math.cos(2*Math.PI*i/(length-1));windowPower+=w*w;const x=input[offset+i];r[j]=(Number.isFinite(x)?x:0)*w;
     let bit=n>>1;while(bit&&(j&bit)){j^=bit;bit>>=1}j^=bit;
   }
   for(let len=2;len<=n;len*=2){const t=-2*Math.PI/len,wr=Math.cos(t),wi=Math.sin(t);for(let i=0;i<n;i+=len){let ar=1,ai=0;for(let j=0;j<len/2;j++){const a=i+j,b=a+len/2,br=r[b]*ar-im[b]*ai,bi=r[b]*ai+im[b]*ar;r[b]=r[a]-br;im[b]=im[a]-bi;r[a]+=br;im[a]+=bi;const tmp=ar*wr-ai*wi;ai=ar*wi+ai*wr;ar=tmp}}}
@@ -33,9 +35,12 @@ function aggregate(powers,binHz){
   }
   // Interpolate empty narrow log bins at low frequencies to avoid sparse visual spikes.
   const counts=Array(BINS).fill(0);for(let i=1;i<powers.length;i++){const f=i*binHz;if(f<FREQ_MIN||f>FREQ_MAX)continue;counts[Math.min(BINS-1,Math.floor(BINS*Math.log(f/FREQ_MIN)/Math.log(FREQ_MAX/FREQ_MIN)))]++}
+  const maxHz=Math.min(FREQ_MAX,(powers.length-1)*binHz);
   const line=bins.map((p,i)=>counts[i]?dbPower(p/counts[i]):null);
-  for(let i=0;i<line.length;i++)if(line[i]===null&&logFrequency(i)<powers.length*binHz){let a=i-1,b=i+1;while(a>=0&&line[a]===null)a--;while(b<line.length&&line[b]===null)b++;if(a>=0&&b<line.length)line[i]=line[a]+(line[b]-line[a])*(i-a)/(b-a);else if(b<line.length)line[i]=line[b];else if(a>=0)line[i]=line[a]}
-  return {line,bands:bands.map(p=>total>EPS?100*p/total:0),centroid:total>EPS?moment/total:0,dominantHz:total>EPS?dominantHz:0,energy:total,maxHz:Math.min(FREQ_MAX,(powers.length-1)*binHz)};
+  for(let i=0;i<line.length;i++)if(line[i]===null&&logFrequency(i+.5)<=maxHz){let a=i-1,b=i+1;while(a>=0&&line[a]===null)a--;while(b<line.length&&line[b]===null)b++;if(a>=0&&b<line.length)line[i]=line[a]+(line[b]-line[a])*(i-a)/(b-a);else if(b<line.length)line[i]=line[b];else if(a>=0)line[i]=line[a]}
+  // AUDIT: Never fabricate FFT display bins above the source Nyquist limit.
+  for(let i=0;i<line.length;i++)if(logFrequency(i+.5)>maxHz)line[i]=null;
+  return {line,bands:bands.map(p=>total>EPS?100*p/total:0),centroid:total>EPS?moment/total:0,dominantHz:total>EPS?dominantHz:0,energy:total,maxHz};
 }
 export function levelMetrics(samples){
   let sum=0,peak=0,clipped=0,count=0;
@@ -48,46 +53,51 @@ export function liveSpectrum(samples,rate){
   return {...aggregate(powers,binHz),...levelMetrics(samples)};
 }
 export function analyzeSpectrum(samples,rate,{maxFrames=280}={}){
+  if(!Number.isInteger(maxFrames)||maxFrames<1||maxFrames>1000||!samples?.length)throw Error('Invalid spectrum input');
   const n=4096,span=Math.max(0,samples.length-n),frames=Math.max(1,Math.min(maxFrames,Math.ceil(samples.length/(n/2)))),sum=new Float64Array(n/2+1),spectrogram=[];
   for(let i=0;i<frames;i++){
     const at=Math.round(span*i/Math.max(1,frames-1)),{powers,binHz}=fftPower(samples,rate,n,at);
     for(let j=0;j<sum.length;j++)sum[j]+=powers[j]/frames;
     // Limit spectrogram resolution so large source files stay cheap to display/store.
-    const p=aggregate(powers,binHz);spectrogram.push(p.line.map(x=>x===null?null:Math.max(-120,Math.round(x))));
+    const p=aggregate(powers,binHz);spectrogram.push(p.line.map((x,j)=>x===null||logFrequency(j+.5)>p.maxHz?null:Math.max(-120,Math.round(x))));
   }
   return {...aggregate(sum,rate/n),...levelMetrics(samples),spectrogram,duration:samples.length/rate,rate};
 }
 export function bandDelta(take,reference){
-  return BANDS.map((b,i)=>({name:b.name,delta:take?.bands[i]>0.01&&reference?.bands[i]>0.01?10*Math.log10(take.bands[i]/reference.bands[i]):null}));
+  return BANDS.map((b,i)=>({name:b.name,delta:!take?.silent&&!reference?.silent&&take?.maxHz>=b.hi&&reference?.maxHz>=b.hi&&take?.bands?.[i]>0.01&&reference?.bands?.[i]>0.01?10*Math.log10(take.bands[i]/reference.bands[i]):null}));
 }
 export function encodeWav(buffer,{normalize=false}={}){
-  const channels=buffer.numberOfChannels,frames=buffer.length,data=Array.from({length:channels},(_,i)=>buffer.getChannelData(i));
-  let peak=0;for(const ch of data)for(const x of ch)peak=Math.max(peak,Math.abs(x));
+  // AUDIT: Reject malformed or oversized buffers before allocating RIFF/PCM output.
+  const channels=buffer.numberOfChannels,frames=buffer.length,rate=buffer.sampleRate;
+  if(!Number.isInteger(channels)||channels<1||channels>32||!Number.isInteger(frames)||frames<1||!Number.isInteger(rate)||rate<1||rate>384000||frames*channels*2>256*1024*1024)throw Error('Unsupported WAV dimensions or output exceeds 256 MiB');
+  const data=Array.from({length:channels},(_,i)=>buffer.getChannelData(i));if(data.some(ch=>ch.length!==frames))throw Error('Invalid WAV channel length');
+  let peak=0;for(const ch of data)for(const x of ch)if(Number.isFinite(x))peak=Math.max(peak,Math.abs(x));
   const target=10**(-1/20),gain=peak>0?(normalize?target/peak:Math.min(1,target/peak)):1;
   const out=new ArrayBuffer(44+frames*channels*2),v=new DataView(out);
   const str=(offset,s)=>{for(let i=0;i<s.length;i++)v.setUint8(offset+i,s.charCodeAt(i))};
   str(0,'RIFF');v.setUint32(4,out.byteLength-8,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,channels,true);v.setUint32(24,buffer.sampleRate,true);v.setUint32(28,buffer.sampleRate*channels*2,true);v.setUint16(32,channels*2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,out.byteLength-44,true);
-  let o=44;for(let i=0;i<frames;i++)for(const ch of data){const x=Math.max(-1,Math.min(1,ch[i]*gain));v.setInt16(o,Math.round(x*32767),true);o+=2}
+  let o=44;for(let i=0;i<frames;i++)for(const ch of data){const x=Math.max(-1,Math.min(1,(Number.isFinite(ch[i])?ch[i]:0)*gain));v.setInt16(o,Math.round(x*32767),true);o+=2}
   return new Blob([out],{type:'audio/wav'});
 }
 
 // Bounded time-based waterfall and independent absolute/relative peak hold.
 export function createLiveHistory({seconds=20,interval=200}={}){
-  let frames=[],absolute=null,relative=null,last=-Infinity;
+  if(!Number.isFinite(seconds)||seconds<=0||seconds>120||!Number.isFinite(interval)||interval<20)throw Error('Invalid live history limits');
+  let frames=[],absolute=null,relative=null,last=-Infinity,latest=-Infinity;
   return {
     push(value,now){
-      if(!Number.isFinite(now)||!value?.line)return;
+      if(!Number.isFinite(now)||now<latest||value?.line?.length!==BINS)return;latest=now;
       const peak=Math.max(-160,...value.line.filter(Number.isFinite));
       if(!value.silent){
-        const a=value.line.map(v=>Number.isFinite(v)?v:null),r=a.map(v=>v===null?null:v-peak);
+        const a=value.line.map((v,i)=>Number.isFinite(v)&&logFrequency(i+.5)<=value.maxHz?v:null),r=a.map(v=>v===null?null:v-peak);
         const merge=(old,line)=>line.map((v,i)=>v===null?old?.[i]??null:Math.max(v,old?.[i]??-Infinity));
         absolute=merge(absolute,a);relative=merge(relative,r);
       }
       frames=frames.filter(f=>now-f.time<=seconds*1000);
-      if(now-last>=interval){frames.push({time:now,line:value.silent?Array(BINS).fill(null):value.line.slice()});last=now;}
+      if(now-last>=interval){frames.push({time:now,line:value.silent?Array(BINS).fill(null):value.line.map((v,i)=>Number.isFinite(v)&&logFrequency(i+.5)<=value.maxHz?v:null)});last=now;}
     },
     snapshot:()=>({frames,absolute,relative,seconds}),
     resetPeaks(){absolute=relative=null;},
-    clear(){frames=[];absolute=relative=null;last=-Infinity;}
+    clear(){frames=[];absolute=relative=null;last=latest=-Infinity;}
   };
 }

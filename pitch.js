@@ -60,9 +60,9 @@ export function stableRange(frames,a4=440){
   // AUDIT: Require three consecutive readings, not three isolated glitches.
   let last=null,run=0,lastTime=-Infinity,low=Infinity,high=-Infinity;
   for(const p of frames){
-    if(!valid(p)||p.clarity<.8){last=null;run=0;continue}
+    if(!valid(p)||!Number.isFinite(p.clarity)||p.clarity<.8){last=null;run=0;continue}
     const n=Math.round(toMidi(p.hz,a4));
-    run=n===last && p.t>=lastTime && p.t-lastTime<=.14?run+1:1;
+    run=n===last && p.t>lastTime && p.t-lastTime<=.14?run+1:1;
     last=n;lastTime=p.t;
     if(run>=3){low=Math.min(low,n);high=Math.max(high,n)}
   }

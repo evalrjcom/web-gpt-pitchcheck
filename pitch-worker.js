@@ -1,11 +1,11 @@
 import {detectPitch} from './pitch.js';
 import {waveform,findCalibration} from './audio-tools.js';
-import {analyzeSpectrum,liveSpectrum} from './spectrum.js';
+import {analyzeSpectrum} from './spectrum.js';
 self.onmessage=({data:m})=>{
   try{
     if(m.type==='pitch'){
       const result=detectPitch(m.samples,m.rate,m.floor);
-      self.postMessage({type:'pitch',id:m.id,t:m.t,...result,spectrum:m.spectrum?liveSpectrum(m.samples,m.rate):null});return;
+      self.postMessage({type:'pitch',id:m.id,t:m.t,...result});return;
     }
     if(m.type==='calibration'){
       self.postMessage({type:'calibration',id:m.id,result:findCalibration(m.samples,m.rate,m.offset)});return;

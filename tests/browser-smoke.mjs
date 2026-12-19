@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join,extname } from 'node:path';
 import { createServer } from 'node:http';
 const dir=await mkdtemp(join(tmpdir(),'pitchcheck-'));
-const reference=join(dir,'ref.wav'),mic=join(dir,'mic.wav');
+const reference=join(dir,'ref.wav'),mic=join(dir,'mic.wav'),short=join(dir,'short.wav');
+await writeFile(short,Buffer.from(await makeMelody([{midi:69,beats:.5}],120,440,48000).blob.arrayBuffer()));
 for(const [path,notes] of [[reference,[69,71,72,69]],[mic,[69,69,69,69]]]){
   const sample=makeMelody(notes.map(midi=>({midi,beats:2})),120,440,48000);
   await writeFile(path,Buffer.from(await sample.blob.arrayBuffer()));
@@ -41,6 +42,9 @@ try{
   await p.waitForFunction(()=>!document.querySelector('#exportPolished').disabled);
   const [polished]=await Promise.all([p.waitForEvent('download'),p.locator('#exportPolished').click()]);
   assert.equal(polished.suggestedFilename(),'pitchcheck-studio-preview.wav');
+  // A slider input invalidates the rendered WAV immediately, not only on release.
+  await p.locator('#mixPresence').evaluate(e=>{e.value='3';e.dispatchEvent(new Event('input',{bubbles:true}))});
+  assert.ok(await p.locator('#exportPolished').isDisabled());
   await p.getByRole('button',{name:'Studio',exact:true}).click();
   // Verify the actual wave canvas and A-B bounded synchronized playback.
   assert.ok(await p.locator('#waveCanvas').isVisible());
@@ -94,6 +98,8 @@ try{
   await p.locator('#liveFreeze').click();
   await p.locator('#spectrumSource').selectOption('liveCompare');
   assert.equal(await p.locator('#bandDeltaLabel').innerText(),'Live / ref');
+  assert.equal(await p.locator('#singerTakeHeading').innerText(),'Live microphone');
+  await p.waitForFunction(()=>document.querySelector('#singerComparison tr:nth-child(2) td:last-child').textContent===document.querySelector('#specRms').textContent);
   await p.setViewportSize({width:390,height:844});
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
   await p.setViewportSize({width:1440,height:1000});
@@ -118,6 +124,10 @@ try{
   assert.equal(await p.locator('#offset').inputValue(),'0');
   assert.equal(await p.locator('#takeName').innerText(),'Ready to sing');
   assert.equal(await p.locator('#downloadTake').isDisabled(),true);
+  await p.locator('#takeInput').setInputFiles(short);
+  await p.waitForFunction(()=>document.querySelector('#takeName').textContent==='short.wav');
+  await p.locator('#seek').fill('9999');
+  assert.ok(Number(await p.locator('#seek').inputValue())<=.251);
   await p.reload();
   await p.locator('#settingsOpen').click();
   assert.equal(await p.locator('#latency').inputValue(),'0');

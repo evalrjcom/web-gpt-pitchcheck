@@ -1,11 +1,12 @@
 // Pure DSP utilities shared by the worker and regression tests.
 export function waveform(samples, bins=1200){
-  const count=Math.max(1,Math.min(bins,samples.length||1)), result=[];
-  for(let i=0;i<count;i++){const start=Math.floor(i*samples.length/count),end=Math.floor((i+1)*samples.length/count);let lo=0,hi=0;for(let j=start;j<end;j++){lo=Math.min(lo,samples[j]);hi=Math.max(hi,samples[j])}result.push([lo,hi])}
+  const count=Math.max(1,Math.min(Number.isFinite(bins)?Math.max(1,Math.floor(bins)):1200,samples.length||1)), result=[];
+  for(let i=0;i<count;i++){const start=Math.floor(i*samples.length/count),end=Math.floor((i+1)*samples.length/count);let lo=0,hi=0;for(let j=start;j<end;j++){const v=samples[j];if(Number.isFinite(v)){lo=Math.min(lo,v);hi=Math.max(hi,v)}}result.push([lo,hi])}
   return result;
 }
 export function dominantChannel(channels){
-  const energy=channels.map(ch=>{let sum=0;const stride=Math.max(1,Math.floor(ch.length/50000));for(let i=0;i<ch.length;i+=stride)sum+=ch[i]*ch[i];return sum});
+  const energy=channels.map(ch=>{// AUDIT: Sparse stride sampling aliases periodic waveforms; use full finite energy.
+    let sum=0;for(const x of ch)if(Number.isFinite(x))sum+=x*x;return sum});
   return channels[energy.indexOf(Math.max(...energy))];
 }
 // Audible low-level, swept-frequency calibration signal, not a music clip.
@@ -16,6 +17,7 @@ export function calibrationSignal(rate){
 }
 export function findCalibration(samples,rate,scheduledOffset){
   // Downsample to ~6 kHz; normalized correlation rejects unrelated room noise.
+  if(!samples?.length||!Number.isFinite(rate)||rate<8000||rate>384000||!Number.isFinite(scheduledOffset))return null;
   const dec=Math.max(1,Math.floor(rate/6000)),ds=a=>{const b=new Float32Array(Math.floor(a.length/dec));for(let i=0;i<b.length;i++){for(let j=0;j<dec;j++)b[i]+=a[i*dec+j]/dec}return b};
   const x=ds(samples),needle=ds(calibrationSignal(rate)),r=rate/dec;
   const beg=Math.max(0,Math.floor((scheduledOffset-.02)*r)),end=Math.min(x.length-needle.length,Math.ceil((scheduledOffset+.52)*r));

@@ -25,3 +25,34 @@ test('live history holds no peak or heat energy for silence',async()=>{
  h.push(liveSpectrum(new Float32Array(8192),48000),0);
  assert.equal(h.snapshot().absolute,null);assert.ok(h.snapshot().frames[0].line.every(x=>x===null));
 });
+
+test('short FFT windows preserve energy rather than fading in from zero',()=>{
+ const a=wave(1000,.5,48000,480),r=fftPower(a,48000);
+ const power=r.powers.reduce((s,x)=>s+x,0);
+ assert.ok(Math.abs(power-.125)<.005);
+});
+test('spectrogram never fabricates energy above Nyquist and incomplete bands have no delta',()=>{
+ const a=analyzeSpectrum(wave(3500,.5,8000),8000),b=analyzeSpectrum(wave(3500),48000);
+ assert.equal(a.maxHz,4000);
+ assert.equal(a.line.at(-1),null);assert.equal(a.spectrogram[0].at(-1),null);
+ assert.equal(bandDelta(a,b)[4].delta,null);
+});
+test('FFT rejects fractional, huge and empty dimensions',()=>{
+ assert.throws(()=>fftPower(wave(440),48000,4096.5));
+ assert.throws(()=>fftPower(wave(440),48000,65536));
+ assert.throws(()=>fftPower(new Float32Array(0),48000));
+ assert.throws(()=>analyzeSpectrum(wave(440),48000,{maxFrames:0}));
+});
+test('WAV rejects inconsistent channels and sanitizes nonfinite samples',async()=>{
+ const opts={numberOfChannels:1,length:3,sampleRate:48000};
+ assert.throws(()=>encodeWav({...opts,getChannelData:()=>Float32Array.of(1)}));
+ const blob=encodeWav({...opts,getChannelData:()=>Float32Array.of(NaN,Infinity,.5)});
+ const v=new DataView(await blob.arrayBuffer());
+ assert.equal(v.getInt16(44,true),0);assert.equal(v.getInt16(46,true),0);assert.equal(v.getInt16(48,true),16384);
+});
+test('live history ignores backwards timestamps and invalid configuration',async()=>{
+ const {createLiveHistory}=await import('../spectrum.js');
+ assert.throws(()=>createLiveHistory({interval:0}));
+ const h=createLiveHistory(),s=liveSpectrum(wave(440),48000);h.push(s,1000);h.push(s,0);
+ assert.equal(h.snapshot().frames.length,1);assert.equal(h.snapshot().frames[0].time,1000);
+});

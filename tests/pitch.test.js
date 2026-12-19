@@ -47,3 +47,8 @@ test('rest frames are explicitly unvoiced and exact sample duration is returned'
   assert.equal(d.frames[0].hz,0);assert.equal(d.frames[0].clarity,0);
   assert.equal(Math.round(d.duration*24000),Math.round(120/91*24000));
 });
+test('range rejects duplicate timestamps and unknown clarity',()=>{
+ const p={t:0,hz:440,clarity:1};
+ assert.equal(stableRange([p,p,p]),null);
+ assert.equal(stableRange([0,.04,.08].map(t=>({t,hz:440,clarity:NaN}))),null);
+});

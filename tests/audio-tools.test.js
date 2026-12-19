@@ -8,3 +8,9 @@ test('calibration rejects silence',()=>assert.equal(findCalibration(new Float32A
 test('timeline/media conversions round trip',()=>{for(const rate of [.5,1,1.25])assert.ok(Math.abs(timelineTime(mediaTime(3,1,rate,.15),1,rate,.15)-3)<1e-12)});
 test('A/B loop bounds reject reversed and too short selections',()=>{assert.ok(validLoop(.2,.8,4));assert.ok(!validLoop(2,1,4));assert.ok(!validLoop(0,.1,4));assert.ok(!validLoop(0,5,4))});
 for(const f of [110,220,440])test('harmonic-rich fundamental '+f+' Hz',()=>{const sr=48000,x=Float32Array.from({length:8192},(_,i)=>.18*Math.sin(2*Math.PI*f*i/sr)+.55*Math.sin(4*Math.PI*f*i/sr)+.1*Math.sin(6*Math.PI*f*i/sr));const r=detectPitch(x,sr);assert.ok(Math.abs(1200*Math.log2(r.hz/f))<25,JSON.stringify(r))});
+test('dominant channel does not alias a periodic signal at sparse stride',()=>{
+ const a=new Float32Array(100000);for(let i=1;i<a.length;i+=2)a[i]=1;
+ const b=new Float32Array(a.length).fill(.1);assert.equal(dominantChannel([a,b]),a);
+});
+test('waveform ignores nonfinite samples and clamps invalid bin count',()=>assert.deepEqual(waveform(Float32Array.of(NaN,Infinity,-.5,.5),1.5),[[-.5,.5]]));
+test('calibration rejects malformed parameters without allocating',()=>{assert.equal(findCalibration(new Float32Array(20),NaN,.35),null);assert.equal(findCalibration(new Float32Array(20),48000,NaN),null)});

@@ -79,3 +79,7 @@ Offline cache upgraded to v1.2.0; close all open PitchCheck tabs and reopen to a
 ## v1.3.0 — Live spectrum console
 
 Open Spectrum and select **Start live microphone**. The microphone is tapped locally without monitoring through speakers. Frequency display updates up to 20 times per second with an independent 4096-point Hann FFT; pitch recognition is not required. A 20-second rolling waterfall samples five frames per second. Select Live vs. reference to overlay the uploaded singer; frequency balance shows live/ref differences. Absolute and relative peak hold are separate; reset clears the held curve, and freeze pauses only the visual analysis (not microphone capture). Stop the microphone to clear live metrics and history. Dominant frequency is the strongest FFT bin, not necessarily the fundamental pitch. Live meters are sample peak and RMS, not true peak or LUFS. Close all app tabs and reopen if the older offline version persists.
+
+## v1.3.1 — audited maintenance release
+
+See [AUDIT.md](AUDIT.md) for the complete findings and regression plan. Corrects short-window FFT energy, unsupported frequency display, live/stored comparison consistency, short-clip seek bounds, async calibration/recording races, preview invalidation, and offline cache revision isolation. Uploads have an additional decoded cap of 64 million channel-samples; Studio Polish has a cap of 32 million, alongside the existing durations. These caps are applied after decoding. A normal browser reload after closing all app tabs activates the updated offline cache.

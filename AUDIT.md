@@ -44,3 +44,37 @@ Inline `AUDIT:` comments identify important changes. All source changes are in t
 ### Follow-up from CI
 
 The expanded smoke suite originally ended the fake microphone take as soon as one pitch reading appeared, before a browser recorder necessarily emitted audio packets. A short, empty recording now reports that limitation explicitly; finalization stays guarded until the recorder stop event. The smoke suite waits for one second of real capture before validating the exported audio.
+
+## v1.3.1 — regression audit (live spectrum, transport, capture and exports)
+
+| Priority | Corrected defect |
+|---|---|
+| High | Short FFT windows were tapered as if fully populated, attenuating short clips; window only real samples before padding. |
+| High | Spectral bins could interpolate past Nyquist; mask unsupported frequencies and suppress deltas for incompletely captured bands or silence. |
+| High | Asynchronous track replacement could overlap pending decode/analysis; cancel before recording or loading a generated melody. |
+| High | Calibration replies were accepted without matching the calibration ID; reject late replies and prevent nested microphone shutdown. |
+| High | A delayed reference play promise could finish after recording had stopped; verify recording generation before updating media lead. |
+| High | Standalone recording limit depended on pitch callbacks; enforce the wall-clock limit even without pitch data. |
+| High | Codec expansion and offline rendering were constrained only by time/file size; also cap decoded channel-samples and WAV output allocation (after decode). |
+| Medium | Non-live updates could clear the redraw flag before the throttled meters/heatmap refreshed; force one coherent draw for source changes. |
+| Medium | Live spectrum's singer comparison table and engineering notes used the old recorded take; use the selected live source consistently. |
+| Medium | Seek used a one-second minimum graph duration rather than actual media duration; clamp playback controls separately. |
+| Medium | Sparse channel-energy sampling could alias a periodic signal and select the wrong channel; inspect finite samples. |
+| Medium | WAV output accepted inconsistent dimensions/nonfinite samples; validate structure, bound allocation, and sanitize PCM. |
+| Medium | Slider changes invalidated rendered audio only after release, permitting stale exports; invalidate during input, discard superseded renders. |
+| Medium | Duplicate timestamps and nonfinite clarity could establish spurious vocal range; reject both. |
+| Medium | Live history accepted reversed timestamps and invalid limits; reject invalid updates, clip unsupported frequencies. |
+| Medium | Microphone permission could resolve while hidden; guard generation and visibility, disconnect on initialization failure. |
+| Medium | Offline cache installation could reuse stale HTTP-cache assets; request reload and serve from revision-specific cache. |
+| Low | Signal meters could label DC as a 0 Hz dominant component; show unavailable instead. |
+| Low | Silence heatmap could normalize its noise floor into a bright chart; show no signal. |
+| Low | Waveform bars double-subtracted reserved label space; correct maximum width. |
+| Low | Mutable free-singing pitch frames could change during asynchronous project storage; snapshot the take array. |
+
+### Validation and next work
+- 67 deterministic unit tests, including nine new DSP/history/validation regressions; syntax checks for JavaScript and browser test.
+- Chromium smoke now additionally tests immediate export invalidation, matching live table/meter readings, short-media seeking, and all existing flows.
+- Physical Safari/iOS, Android, USB/Bluetooth microphones and actual vocal datasets remain unverified. Decoded limits are checked after browser codec allocation; they cannot guarantee that arbitrary compressed files decode within available memory.
+- Efficiency: use a shared worker with precomputed FFT window/bit-reversal tables, incremental meter DOM updates, IndexedDB metadata-only listings, and instrument main-thread performance before optimizing.
+- Reliability: expand CI to WebKit and Firefox, include corrupt/unsupported codecs, real device permission changes, and labeled reference-corpus pitch accuracy; add explicit cancellation and timeout for summary workers.
+- Innovation (not implemented in this patch): calibrated LUFS/true-peak metering, reference-match EQ with gain constraints, onset/phrase scoring, vibrato width/rate, formant tracking, needle/digital cents and a phase-accumulating strobe display. Validate each independently and distinguish fundamental pitch from strongest FFT bin.
