@@ -23,7 +23,7 @@ function settingValue(id,value){
   return clamp(n,...limits[id]);
 }
 for(const id of Object.keys(defaults)){settings[id]=settingValue(id,saved?.[id]??defaults[id]);if(id!=='device')$(id).value=settings[id]}
-const busy=()=>state.recording||state.startingRecord||state.finalizing||!!state.calibration;
+const busy=()=>state.recording||state.startingRecord||state.finalizing||state.calibrationStarting||!!state.calibration;
 const historyEntries=()=>{const value=safeGet('pitchcheck-history',[]);return Array.isArray(value)?value.filter(x=>x&&typeof x.name==='string'&&typeof x.date==='string').map(x=>({...x,score:Number.isFinite(x.score)?x.score:null,mae:Number.isFinite(x.mae)?x.mae:null})):[]};
 const offset=()=>clamp(Number($('offset').value)||0,-10,10);
 const speed=()=>Number($('speed').value);
@@ -100,7 +100,7 @@ function applyLoop(){const native=$('loop').checked&&!state.recording&&!isBoth()
 function syncTake(force=false){
   if(!isBoth()||refAudio.paused){if(isBoth())takeAudio.pause();return}
   const desired=mediaTime(refAudio.currentTime,offset(),state.takeScale,state.takeMediaLead);
-  if(desired<0||desired>=takeAudio.duration){takeAudio.pause();return}
+  if(refAudio.currentTime<offset()||desired<0||desired>=takeAudio.duration){takeAudio.pause();return}
   if(force||Math.abs(takeAudio.currentTime-desired)>.12)takeAudio.currentTime=desired;
   takeAudio.playbackRate=speed()/state.takeScale;
   if(takeAudio.paused&&!state.dualPending){state.dualPending=true;takeAudio.play().catch(()=>{}).finally(()=>state.dualPending=false)}
@@ -150,7 +150,7 @@ async function attachMicPipeline(ctx,generation){
     state.micWorklet=node;state.micWorker=worker;state.micPending=false;
     worker.onmessage=({data:m})=>{
       if(generation!==state.micGeneration)return;
-      if(m.type==='pitch'){state.micPending=false;if(!state.calibration)acceptMicPitch(m,m.t)}
+      if(m.type==='pitch'){state.micPending=false;if(!state.calibration)acceptMicPitch({hz:m.hz,clarity:m.clarity,db:m.db},m.t)}
       else if(m.type==='calibration')finishCalibration(m.result);
       else if(m.type==='error'){state.micPending=false;if(state.calibration)finishCalibration(null)}
     };
@@ -351,7 +351,7 @@ function finishCalibration(result){
 }
 on('calibrate','click',async()=>{
   if(busy()){toast('Finish recording before calibration.');return}
-  const hadMic=!!state.stream;$('calibrate').disabled=true;
+  const hadMic=!!state.stream;state.calibrationStarting=true;$('calibrate').disabled=true;updateTransport();
   try{
     pausePlayback();if(!await enableMic()||!state.micWorklet){$('calibrationStatus').textContent='Automatic calibration requires AudioWorklet support and microphone access.';if(!hadMic)disableMic();return}
     const ctx=state.audio,scheduled=ctx.currentTime+.35,id=Date.now(),signal=calibrationSignal(ctx.sampleRate);
@@ -360,7 +360,7 @@ on('calibrate','click',async()=>{
     state.calibration={id,scheduled,hadMic,source,timer:setTimeout(()=>finishCalibration(null),3000)};
     $('calibrationStatus').textContent='Listening for calibration tone…';state.micWorklet.port.postMessage({type:'calibrate',id});source.start(scheduled);updateTransport();
   }catch(e){$('calibrationStatus').textContent='Calibration unavailable: '+e.message;if(state.calibration)finishCalibration(null);else if(!hadMic)disableMic()}
-  finally{if(!state.calibration)$('calibrate').disabled=false}
+  finally{state.calibrationStarting=false;if(!state.calibration)$('calibrate').disabled=false;updateTransport()}
 });
 // v1.1: Explicit project saves retain both original blobs plus analysis;
 // no recording is persisted automatically. The project can be deleted locally.

@@ -69,6 +69,7 @@ try{
   await p.locator('#record').click();
   await p.waitForFunction(()=>!document.querySelector('#record').disabled);
   assert.equal(await p.locator('#downloadTake').isDisabled(),false);
+  assert.ok(Number.parseFloat(await p.locator('#voicedMetric').innerText())>0);
   const [csv]=await Promise.all([p.waitForEvent('download'),p.locator('#exportCsv').click()]);
   assert.equal(csv.suggestedFilename(),'pitchcheck-analysis.csv');
   await p.getByRole('button',{name:'Vocal range',exact:true}).click();
