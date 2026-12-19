@@ -44,7 +44,7 @@ export function levelMetrics(samples){
   return {rms:dbAmplitude(rms),peak:dbAmplitude(peak),crest:rms>EPS?dbAmplitude(peak/rms):null,clipping:count?100*clipped/count:0,samples:count,silent:rms<1e-5};
 }
 export function liveSpectrum(samples,rate){
-  const n=4096,offset=Math.max(0,Math.floor((samples.length-n)/2)),{powers,binHz}=fftPower(samples,rate,n,offset);
+  const n=4096,offset=Math.max(0,samples.length-n),{powers,binHz}=fftPower(samples,rate,n,offset);
   return {...aggregate(powers,binHz),...levelMetrics(samples)};
 }
 export function analyzeSpectrum(samples,rate,{maxFrames=280}={}){
@@ -69,4 +69,25 @@ export function encodeWav(buffer,{normalize=false}={}){
   str(0,'RIFF');v.setUint32(4,out.byteLength-8,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,channels,true);v.setUint32(24,buffer.sampleRate,true);v.setUint32(28,buffer.sampleRate*channels*2,true);v.setUint16(32,channels*2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,out.byteLength-44,true);
   let o=44;for(let i=0;i<frames;i++)for(const ch of data){const x=Math.max(-1,Math.min(1,ch[i]*gain));v.setInt16(o,Math.round(x*32767),true);o+=2}
   return new Blob([out],{type:'audio/wav'});
+}
+
+// Bounded time-based waterfall and independent absolute/relative peak hold.
+export function createLiveHistory({seconds=20,interval=200}={}){
+  let frames=[],absolute=null,relative=null,last=-Infinity;
+  return {
+    push(value,now){
+      if(!Number.isFinite(now)||!value?.line)return;
+      const peak=Math.max(-160,...value.line.filter(Number.isFinite));
+      if(!value.silent){
+        const a=value.line.map(v=>Number.isFinite(v)?v:null),r=a.map(v=>v===null?null:v-peak);
+        const merge=(old,line)=>line.map((v,i)=>v===null?old?.[i]??null:Math.max(v,old?.[i]??-Infinity));
+        absolute=merge(absolute,a);relative=merge(relative,r);
+      }
+      frames=frames.filter(f=>now-f.time<=seconds*1000);
+      if(now-last>=interval){frames.push({time:now,line:value.silent?Array(BINS).fill(null):value.line.slice()});last=now;}
+    },
+    snapshot:()=>({frames,absolute,relative,seconds}),
+    resetPeaks(){absolute=relative=null;},
+    clear(){frames=[];absolute=relative=null;last=-Infinity;}
+  };
 }

@@ -8,3 +8,20 @@ test('spectrum recognizes presence band and spectral centroid',()=>{const r=anal
 test('normalized band comparison is invariant to gain',()=>{const a=analyzeSpectrum(wave(3500,.3),48000),b=analyzeSpectrum(wave(3500,.6),48000);assert.ok(Math.abs(bandDelta(b,a)[4].delta)<.01);assert.ok(Math.abs(b.rms-a.rms-6.02)<.1)});
 test('silence is flagged with finite level metrics',()=>{const r=liveSpectrum(new Float32Array(8192),48000);assert.ok(r.silent);assert.equal(r.centroid,0);assert.equal(r.bands.reduce((a,b)=>a+b,0),0);assert.ok(Number.isFinite(r.rms))});
 test('sample peak cap and WAV channel/data header',async()=>{const a=Float32Array.of(1,-1,.5),b=Float32Array.of(.5,.5,0);const blob=encodeWav({numberOfChannels:2,length:3,sampleRate:48000,getChannelData:i=>i?a:b},{normalize:false});const view=new DataView(await blob.arrayBuffer());assert.equal(view.getUint16(22,true),2);assert.equal(view.getUint32(24,true),48000);assert.equal(view.getUint32(40,true),12);assert.ok(Math.abs(view.getInt16(46,true)/32767-10**(-1/20))<.001)});
+
+test('live history bounds frames and tracks independent peak holds',async()=>{
+ const {createLiveHistory}=await import('../spectrum.js');
+ const h=createLiveHistory({seconds:1,interval:200}),a=liveSpectrum(wave(440,.5),48000),b=liveSpectrum(wave(880,.1),48000);
+ h.push(a,0);h.push(b,100);assert.equal(h.snapshot().frames.length,1);
+ assert.ok(h.snapshot().absolute.every((v,i)=>v===null||v>=a.line[i]&&v>=b.line[i]));
+ assert.equal(Math.max(...h.snapshot().relative),0);
+ for(let t=200;t<=3000;t+=100)h.push(b,t);
+ assert.ok(h.snapshot().frames.length<=6);assert.ok(h.snapshot().frames.every(f=>f.time>=2000));
+ h.resetPeaks();assert.equal(h.snapshot().absolute,null);assert.ok(h.snapshot().frames.length>0);
+ h.clear();assert.equal(h.snapshot().frames.length,0);
+});
+test('live history holds no peak or heat energy for silence',async()=>{
+ const {createLiveHistory}=await import('../spectrum.js');const h=createLiveHistory();
+ h.push(liveSpectrum(new Float32Array(8192),48000),0);
+ assert.equal(h.snapshot().absolute,null);assert.ok(h.snapshot().frames[0].line.every(x=>x===null));
+});

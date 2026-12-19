@@ -75,3 +75,7 @@ Live spectrum uses the capture worker, or the analyser fallback. Uploaded file a
 **Studio polish** renders an independent WAV preview using a high-pass filter, adjustable 3.5 kHz presence and 8.5 kHz air filters, gentle 3:1 compression, and optional -1 dBFS sample-peak normalization. The original audio is not changed. Preview is capped at five minutes to bound browser memory. Sample-peak protection is not a true-peak limiter. Adjust by listening rather than treating the reference curve as an automatic EQ target. All processing is on-device.
 
 Offline cache upgraded to v1.2.0; close all open PitchCheck tabs and reopen to activate the new version.
+
+## v1.3.0 — Live spectrum console
+
+Open Spectrum and select **Start live microphone**. The microphone is tapped locally without monitoring through speakers. Frequency display updates up to 20 times per second with an independent 4096-point Hann FFT; pitch recognition is not required. A 20-second rolling waterfall samples five frames per second. Select Live vs. reference to overlay the uploaded singer; frequency balance shows live/ref differences. Absolute and relative peak hold are separate; reset clears the held curve, and freeze pauses only the visual analysis (not microphone capture). Stop the microphone to clear live metrics and history. Dominant frequency is the strongest FFT bin, not necessarily the fundamental pitch. Live meters are sample peak and RMS, not true peak or LUFS. Close all app tabs and reopen if the older offline version persists.
