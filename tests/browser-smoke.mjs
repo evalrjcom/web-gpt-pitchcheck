@@ -11,7 +11,7 @@ for(const [path,notes] of [[reference,[69,71,72,69]],[mic,[69,69,69,69]]]){
   const sample=makeMelody(notes.map(midi=>({midi,beats:2})),120,440,48000);
   await writeFile(path,Buffer.from(await sample.blob.arrayBuffer()));
 }
-const allowed=new Set(['/index.html','/styles.css','/app.js','/pitch.js','/audio-tools.js','/pitch-worker.js','/mic-worklet.js','/project-store.js','/sw.js','/manifest.webmanifest','/icon.svg','/icon-192.png','/icon-512.png']);
+const allowed=new Set(['/index.html','/styles.css','/app.js','/pitch.js','/spectrum.js','/spectrum-ui.js','/audio-tools.js','/pitch-worker.js','/mic-worklet.js','/project-store.js','/sw.js','/manifest.webmanifest','/icon.svg','/icon-192.png','/icon-512.png']);
 const mime={'.html':'text/html','.css':'text/css','.js':'text/javascript','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json'};
 const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://127.0.0.1').pathname.replace(/^\/$/,'/index.html');
@@ -31,6 +31,17 @@ try{
   await p.locator('#takeInput').setInputFiles(reference);
   await p.waitForFunction(()=>document.querySelector('#takeName').textContent==='ref.wav');
   assert.ok(Number(await p.locator('#matchScore').innerText())>=95);
+  // Studio engineering view: verify real metrics, reference comparison and WAV rendering.
+  await p.getByRole('button',{name:'Spectrum',exact:true}).click();
+  await p.waitForFunction(()=>document.querySelector('#specRms').textContent.includes('dBFS'));
+  assert.equal(await p.locator('.spectrum-band').count(),7);
+  assert.equal(await p.locator('#singerComparison tr').count(),4);
+  assert.ok(await p.locator('#spectrumCanvas').isVisible());
+  await p.locator('#renderPolished').click();
+  await p.waitForFunction(()=>!document.querySelector('#exportPolished').disabled);
+  const [polished]=await Promise.all([p.waitForEvent('download'),p.locator('#exportPolished').click()]);
+  assert.equal(polished.suggestedFilename(),'pitchcheck-studio-preview.wav');
+  await p.getByRole('button',{name:'Studio',exact:true}).click();
   // Verify the actual wave canvas and A-B bounded synchronized playback.
   assert.ok(await p.locator('#waveCanvas').isVisible());
   await p.locator('#listenTrack').selectOption('both');
@@ -70,6 +81,10 @@ try{
   await p.waitForFunction(()=>!document.querySelector('#record').disabled);
   assert.equal(await p.locator('#downloadTake').isDisabled(),false);
   assert.ok(Number.parseFloat(await p.locator('#voicedMetric').innerText())>0);
+  await p.getByRole('button',{name:'Spectrum',exact:true}).click();
+  await p.locator('#spectrumSource').selectOption('live');
+  await p.waitForFunction(()=>document.querySelector('#specCentroid').textContent.includes('Hz'));
+  await p.getByRole('button',{name:'Studio',exact:true}).click();
   const [csv]=await Promise.all([p.waitForEvent('download'),p.locator('#exportCsv').click()]);
   assert.equal(csv.suggestedFilename(),'pitchcheck-analysis.csv');
   await p.getByRole('button',{name:'Vocal range',exact:true}).click();

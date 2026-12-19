@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           mkdir -p _site
-          cp index.html styles.css app.js pitch.js audio-tools.js pitch-worker.js mic-worklet.js project-store.js sw.js manifest.webmanifest icon.svg icon-192.png icon-512.png _site/
+          cp index.html styles.css app.js pitch.js spectrum.js spectrum-ui.js audio-tools.js pitch-worker.js mic-worklet.js project-store.js sw.js manifest.webmanifest icon.svg icon-192.png icon-512.png _site/
           touch _site/.nojekyll
       # AUDIT: Package the static app even if Pages has not been enabled yet.
       - uses: actions/upload-artifact@v4

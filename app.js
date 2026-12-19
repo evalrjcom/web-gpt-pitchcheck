@@ -1,11 +1,16 @@
 import {NAMES,toMidi,toHz,noteName,detectPitch,stableRange,stats,estimateKey,nearestFrame,lowerBound,makeMelody,clamp} from './pitch.js';
 import {waveform,dominantChannel,calibrationSignal,findCalibration,validLoop,mediaTime,timelineTime} from './audio-tools.js';
+import {createSpectrumStudio} from './spectrum-ui.js';
+import {analyzeSpectrum,liveSpectrum} from './spectrum.js';
 import {saveProject,listProjects,deleteProject} from './project-store.js';
 const $=id=>document.getElementById(id);
 const on=(id,event,fn)=>$(id).addEventListener(event,fn);
 const state={ref:[],take:[],range:[],refDuration:0,takeDuration:0,takeScale:1,takeMediaLead:0,refUrl:null,takeUrl:null,takeBlob:null,refName:'',takeName:'',audio:null,stream:null,analyser:null,source:null,recorder:null,recording:false,startingRecord:false,finalizing:false,busyMic:false,micGeneration:0,recordGeneration:0,recordStart:0,freeStart:0,lastFrame:0,position:0,viewStart:0,viewDuration:16,target:null,octave:4,lastPitch:null,analysisToken:0,tab:'studio',lastScore:null,ear:{answer:null,correct:0,total:0}};
 Object.assign(state,{refBlob:null,refWave:[],takeWave:[],fileWorker:null,fileReject:null,micWorker:null,micWorklet:null,micPending:false,calibration:null,dualPending:false});
 const refAudio=new Audio(),takeAudio=new Audio();
+let spectrumStudio=null;
+const spectrumValues={ref:null,take:null};
+function setSpectrum(kind,value){spectrumValues[kind]=value;spectrumStudio?.set(kind,value)}
 refAudio.preload=takeAudio.preload='metadata';
 const defaults={a4:440,tolerance:25,floor:65,latency:80,device:''};
 const settings={...defaults};
@@ -37,10 +42,11 @@ function toast(message){$('toast').textContent=message;$('toast').hidden=false;c
 function formatTime(n){n=Math.max(0,n||0);return Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0')}
 function audioContext(){if(!state.audio){const C=window.AudioContext||window.webkitAudioContext;if(!C)throw Error('Web Audio is not supported in this browser.');state.audio=new C()}return state.audio}
 async function resumeAudio(){const ctx=audioContext();if(ctx.state==='suspended')await ctx.resume();return ctx}
-function switchTab(tab){if(!['studio','practice','range','history'].includes(tab))tab='studio';state.tab=tab;document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.id===tab));document.querySelectorAll('.nav').forEach(el=>{el.classList.toggle('active',el.dataset.tab===tab);el.setAttribute('aria-current',el.dataset.tab===tab?'page':'false')});if(tab==='history'){renderHistory();renderProjects()}if(tab==='range')renderRange();if(tab==='studio'){updateStats();updateTransport();draw()}}
+function switchTab(tab){if(!['studio','spectrum','practice','range','history'].includes(tab))tab='studio';if(tab!=='spectrum')spectrumStudio?.stop();state.tab=tab;document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.id===tab));document.querySelectorAll('.nav').forEach(el=>{el.classList.toggle('active',el.dataset.tab===tab);el.setAttribute('aria-current',el.dataset.tab===tab?'page':'false')});if(tab==='history'){renderHistory();renderProjects()}if(tab==='range')renderRange();if(tab==='spectrum')spectrumStudio?.draw(true);if(tab==='studio'){updateStats();updateTransport();draw()}}
 document.querySelectorAll('.nav').forEach(b=>b.addEventListener('click',()=>{location.hash=b.dataset.tab;switchTab(b.dataset.tab)}));
 window.addEventListener('hashchange',()=>switchTab(location.hash.slice(1)));
-function setSource(kind,blob,name,frames,seconds,wave=[]){
+function setSource(kind,blob,name,frames,seconds,wave=[],spectrum=null){
+  setSpectrum(kind,spectrum);
   const audio=kind==='ref'?refAudio:takeAudio, key=kind==='ref'?'refUrl':'takeUrl';
   audio.pause();if(state[key])URL.revokeObjectURL(state[key]);
   state[key]=URL.createObjectURL(blob);audio.src=state[key];audio.volume=Number($(kind==='ref'?'volume':'takeVolume').value);audio.playbackRate=speed();audio.loop=$('loop').checked&&!state.recording;
@@ -71,7 +77,7 @@ async function mapSamples(samples,rate,floor,token){
     const start=center-(frameLen>>1),from=Math.max(0,start),to=Math.min(samples.length,start+frameLen);window.fill(0);if(to>from)window.set(samples.subarray(from,to),from-start);
     points.push({t:center/rate,...detectPitch(window,rate,floor)});if(i%16===0){$('progressBar').value=center/samples.length;await new Promise(r=>setTimeout(r,0))}
   }
-  return {points,wave:waveform(samples)};
+  return {points,wave:waveform(samples),spectrum:analyzeSpectrum(samples,rate)};
 }
 async function analyzeFile(file,kind){
   if(!file)return;if(busy()){toast('Finish recording before loading another track.');return}
@@ -84,7 +90,7 @@ async function analyzeFile(file,kind){
     $('progressText').textContent='Mapping melody · '+file.name;
     const result=await mapSamples(samples,buffer.sampleRate,settings.floor,token);
     if(token!==state.analysisToken)return;
-    setSource(kind,file,file.name,result.points,buffer.duration,result.wave);toast(result.points.some(p=>p.hz>0)?'Pitch map is ready.':'No clear melody detected.');
+    setSource(kind,file,file.name,result.points,buffer.duration,result.wave,result.spectrum);toast(result.points.some(p=>p.hz>0)?'Pitch map is ready.':'No clear melody detected.');
   }catch(err){if(token===state.analysisToken)toast('Audio analysis failed: '+err.message)}
   finally{if(token===state.analysisToken)$('progress').hidden=true}
 }
@@ -150,14 +156,14 @@ async function attachMicPipeline(ctx,generation){
     state.micWorklet=node;state.micWorker=worker;state.micPending=false;
     worker.onmessage=({data:m})=>{
       if(generation!==state.micGeneration)return;
-      if(m.type==='pitch'){state.micPending=false;if(!state.calibration)acceptMicPitch({hz:m.hz,clarity:m.clarity,db:m.db},m.t)}
+      if(m.type==='pitch'){state.micPending=false;if(!state.calibration){acceptMicPitch({hz:m.hz,clarity:m.clarity,db:m.db},m.t);if(m.spectrum)spectrumStudio?.set('live',m.spectrum)}}
       else if(m.type==='calibration')finishCalibration(m.result);
       else if(m.type==='error'){state.micPending=false;if(state.calibration)finishCalibration(null)}
     };
     worker.onerror=()=>{if(generation===state.micGeneration){if(state.calibration)finishCalibration(null);detachMicPipeline();toast('Using compatibility microphone mode.')}};
     node.port.onmessage=({data:m})=>{
       if(generation!==state.micGeneration)return;
-      if(m.type==='frame'&&!state.micPending&&!state.calibration){state.micPending=true;worker.postMessage({type:'pitch',id:generation,samples:m.samples,rate:ctx.sampleRate,floor:settings.floor,t:performance.now()-(ctx.currentTime-m.time)*1000},[m.samples.buffer])}
+      if(m.type==='frame'&&!state.micPending&&!state.calibration){state.micPending=true;worker.postMessage({type:'pitch',id:generation,samples:m.samples,rate:ctx.sampleRate,floor:settings.floor,spectrum:state.tab==='spectrum'&&$('spectrumSource').value==='live',t:performance.now()-(ctx.currentTime-m.time)*1000},[m.samples.buffer])}
       if(m.type==='calibration'&&state.calibration?.id===m.id){worker.postMessage({type:'calibration',id:m.id,samples:m.samples,rate:ctx.sampleRate,offset:state.calibration.scheduled-m.start},[m.samples.buffer])}
     };
     state.source.connect(node);node.connect(ctx.destination);return true;
@@ -174,7 +180,7 @@ async function enableMic(){
     $('micBadge').classList.add('live');$('micBadge').textContent='Live';$('micBtn').textContent='◉ Disable microphone';$('rangeMic').textContent='Stop range test';$('micHelp').textContent='Listening locally. Your mic is never sent to the speakers.';refreshDevices();return true;
   }catch(e){if(state.stream){state.stream.getTracks().forEach(t=>t.stop());state.stream=null}detachMicPipeline();toast('Microphone unavailable: '+e.message);return false}finally{state.busyMic=false}
 }
-function disableMic(){++state.micGeneration;if(state.calibration)finishCalibration(null);detachMicPipeline();if(state.recording)stopRecord();state.source?.disconnect();const stream=state.stream;state.stream=null;stream?.getTracks().forEach(t=>t.stop());state.source=null;state.analyser=null;state.lastPitch=null;$('micBadge').classList.remove('live');$('micBadge').textContent='Off';$('micBtn').textContent='◉ Enable microphone';$('rangeMic').textContent='Start range test';$('levelBar').style.width='0%';$('dbLabel').textContent='— dB';$('micHelp').textContent='Use headphones when matching a reference.';showPitch(null);updateStats();draw();renderRange()}
+function disableMic(){spectrumStudio?.micOff();++state.micGeneration;if(state.calibration)finishCalibration(null);detachMicPipeline();if(state.recording)stopRecord();state.source?.disconnect();const stream=state.stream;state.stream=null;stream?.getTracks().forEach(t=>t.stop());state.source=null;state.analyser=null;state.lastPitch=null;$('micBadge').classList.remove('live');$('micBadge').textContent='Off';$('micBtn').textContent='◉ Enable microphone';$('rangeMic').textContent='Start range test';$('levelBar').style.width='0%';$('dbLabel').textContent='— dB';$('micHelp').textContent='Use headphones when matching a reference.';showPitch(null);updateStats();draw();renderRange()}
 on('micBtn','click',()=>state.stream?disableMic():enableMic());
 on('rangeMic','click',()=>state.stream?disableMic():enableMic());
 on('rangeReset','click',()=>{state.range=[];renderRange()});
@@ -185,7 +191,7 @@ async function startRecord(){
   try{
     if(!await enableMic())return;
     pausePlayback();const generation=++state.recordGeneration;
-    state.take=[];state.takeWave=[];state.takeWaveDuration=0;state.takeDuration=0;state.takeScale=state.refUrl?speed():1;state.takeMediaLead=0;
+    setSpectrum('take',null);state.take=[];state.takeWave=[];state.takeWaveDuration=0;state.takeDuration=0;state.takeScale=state.refUrl?speed():1;state.takeMediaLead=0;
     state.takeName='Microphone take';$('takeName').textContent='Recording microphone…';state.takeBlob=null;$('downloadTake').disabled=true;
     if(state.takeUrl){takeAudio.removeAttribute('src');takeAudio.load();URL.revokeObjectURL(state.takeUrl);state.takeUrl=null}
     $('listenTrack').value='ref';$('offset').value='0';state.position=0;state.viewStart=0;state.recordStart=performance.now();state.recording=true;
@@ -237,7 +243,7 @@ function download(blob,name){const a=document.createElement('a');a.href=URL.crea
 on('downloadTake','click',()=>{if(state.takeBlob){const type=state.takeBlob.type;const ext=type.includes('wav')?'wav':type.includes('mp4')||type.includes('aac')?'m4a':type.includes('mpeg')?'mp3':type.includes('ogg')?'ogg':type.includes('flac')?'flac':'webm';download(state.takeBlob,state.takeBlob instanceof File?state.takeBlob.name:'pitchcheck-take.'+ext)}});
 function showPitch(p){const valid=p&&p.hz>0;state.lastPitch=valid?p:null;$('currentNote').textContent=valid?noteName(toMidi(p.hz,settings.a4)):'—';$('currentHz').textContent=valid?p.hz.toFixed(1)+' Hz':'— Hz';let cents=0;if(valid){const m=toMidi(p.hz,settings.a4);cents=100*(m-(state.target??Math.round(m)))}$('centsLabel').textContent=valid?(cents>0?'+':'')+Math.round(cents)+'¢':'— cents';$('tunerNeedle').style.left=clamp(50+cents,0,100)+'%';document.querySelectorAll('.key').forEach(k=>k.classList.toggle('detected',valid&&Math.round(toMidi(p.hz,settings.a4))===Number(k.dataset.midi)))}
 function micFrame(now){
-  if(state.micWorklet||state.calibration||!state.analyser||now-state.lastFrame<40)return;state.lastFrame=now;state.analyser.getFloatTimeDomainData(state.micBuffer);const p=detectPitch(state.micBuffer,state.audio.sampleRate,settings.floor);acceptMicPitch(p,now-state.micBuffer.length/state.audio.sampleRate*500);
+  if(state.micWorklet||state.calibration||!state.analyser||now-state.lastFrame<40)return;state.lastFrame=now;state.analyser.getFloatTimeDomainData(state.micBuffer);const p=detectPitch(state.micBuffer,state.audio.sampleRate,settings.floor);acceptMicPitch(p,now-state.micBuffer.length/state.audio.sampleRate*500);if(state.tab==='spectrum'&&$('spectrumSource').value==='live')spectrumStudio?.set('live',liveSpectrum(state.micBuffer,state.audio.sampleRate));
 }
 function acceptMicPitch(p,now){
   $('dbLabel').textContent=Math.max(-100,Math.round(p.db))+' dB';$('levelBar').style.width=clamp((p.db+60)*100/60,0,100)+'%';showPitch(p);
@@ -308,7 +314,7 @@ function renderHistory(){
 }
 on('clearHistory','click',()=>{if(confirm('Delete all saved session results from this browser?')){safeSet('pitchcheck-history',[]);renderHistory()}});
 on('exportCsv','click',()=>{if(!state.ref.length&&!state.take.length){toast('No analysis to export yet.');return}const rows=['track,time_s,frequency_hz,note,clarity,dbfs'];for(const [name,arr,off] of [['reference',state.ref,0],['vocal',state.take,offset()]])for(const p of arr)rows.push([name,(p.t+off).toFixed(3),p.hz?p.hz.toFixed(2):'',p.hz?noteName(toMidi(p.hz,settings.a4)):'',p.clarity.toFixed(3),Number.isFinite(p.db)?p.db.toFixed(1):''].join(','));download(new Blob([rows.join('\n')],{type:'text/csv;charset=utf-8'}),'pitchcheck-analysis.csv')});
-on('resetSession','click',()=>{if(state.ref.length||state.take.length){if(!confirm('Clear both tracks and the current analysis?'))return}if(busy()){toast('Finish recording first.');return}cancelFile();pausePlayback();for(const [a,key] of [[refAudio,'refUrl'],[takeAudio,'takeUrl']]){if(state[key])URL.revokeObjectURL(state[key]);state[key]=null;a.removeAttribute('src');a.load()}Object.assign(state,{ref:[],take:[],referenceName:'',refName:'',takeName:'',refDuration:0,takeDuration:0,takeScale:1,takeMediaLead:0,takeBlob:null,refBlob:null,refWave:[],takeWave:[],freeStart:performance.now(),position:0,viewStart:0,target:null});$('referenceName').textContent='No reference loaded';$('takeName').textContent='Ready to sing';$('downloadTake').disabled=true;$('offset').value='0';$('abLoop').checked=false;$('loopA').value=0;$('loopB').value=0;$('listenTrack').value='ref';showPitch(null);renderKeyboard();updateStats();draw();updateTransport()});
+on('resetSession','click',()=>{if(state.ref.length||state.take.length){if(!confirm('Clear both tracks and the current analysis?'))return}if(busy()){toast('Finish recording first.');return}cancelFile();pausePlayback();spectrumStudio?.clear();spectrumValues.ref=spectrumValues.take=null;for(const [a,key] of [[refAudio,'refUrl'],[takeAudio,'takeUrl']]){if(state[key])URL.revokeObjectURL(state[key]);state[key]=null;a.removeAttribute('src');a.load()}Object.assign(state,{ref:[],take:[],referenceName:'',refName:'',takeName:'',refDuration:0,takeDuration:0,takeScale:1,takeMediaLead:0,takeBlob:null,refBlob:null,refWave:[],takeWave:[],freeStart:performance.now(),position:0,viewStart:0,target:null});$('referenceName').textContent='No reference loaded';$('takeName').textContent='Ready to sing';$('downloadTake').disabled=true;$('offset').value='0';$('abLoop').checked=false;$('loopA').value=0;$('loopB').value=0;$('listenTrack').value='ref';showPitch(null);renderKeyboard();updateStats();draw();updateTransport()});
 on('settingsOpen','click',()=>{$('settings').showModal();refreshDevices()});
 for(const id of Object.keys(defaults))on(id,'change',()=>{
   settings[id]=settingValue(id,$(id).value);$(id).value=settings[id];safeSet('pitchcheck-settings',settings);
@@ -316,11 +322,22 @@ for(const id of Object.keys(defaults))on(id,'change',()=>{
 });
 document.addEventListener('keydown',e=>{if(e.code==='Space'&&!['INPUT','SELECT','BUTTON','TEXTAREA'].includes(e.target.tagName)&&state.tab==='studio'&&!busy()&&!$('settings').open){e.preventDefault();player().paused?startPlayback():pausePlayback()}});
 // AUDIT: Stop microphone and playback when the page is hidden/backgrounded.
-window.addEventListener('pagehide',()=>{disableMic();pausePlayback()});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){disableMic();pausePlayback()}});
+window.addEventListener('pagehide',()=>{spectrumStudio?.stop();disableMic();pausePlayback()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){spectrumStudio?.stop();disableMic();pausePlayback()}});
 // v1.1: Draw compact stereo-independent waveform lanes against the pitch viewport.
 async function populateWave(kind,blob){
-  try{const b=await audioContext().decodeAudioData(await blob.arrayBuffer());if(state[kind+'Blob']!==blob)return;state[kind+'Wave']=waveform(dominantChannel(Array.from({length:b.numberOfChannels},(_,i)=>b.getChannelData(i))));state[kind+'WaveDuration']=b.duration;draw()}catch{/* Some recorder containers cannot be decoded; pitch data remains usable. */}
+  try{
+    const b=await audioContext().decodeAudioData(await blob.arrayBuffer());if(state[kind+'Blob']!==blob)return;
+    const samples=dominantChannel(Array.from({length:b.numberOfChannels},(_,i)=>b.getChannelData(i)));
+    state[kind+'Wave']=waveform(samples);state[kind+'WaveDuration']=b.duration;draw();
+    const summary=await summarizeSpectrum(samples,b.sampleRate);
+    if(state[kind+'Blob']===blob)setSpectrum(kind,summary);
+  }catch{/* Some recorder containers cannot be decoded; pitch data remains usable. */}
+}
+async function summarizeSpectrum(samples,rate){
+  if(typeof Worker==='undefined')return analyzeSpectrum(samples,rate);
+  const worker=new Worker(new URL('./pitch-worker.js',import.meta.url),{type:'module'}),copy=samples.slice();
+  try{return await new Promise((resolve,reject)=>{worker.onmessage=({data:m})=>m.type==='spectrum'?resolve(m.result):m.type==='error'?reject(Error(m.error)):null;worker.onerror=e=>reject(Error(e.message));worker.postMessage({type:'spectrum',id:1,samples:copy,rate},[copy.buffer])})}finally{worker.terminate()}
 }
 function drawWave(){
   const c=$('waveCanvas'),w=c.clientWidth,h=c.clientHeight;if(!w||!h)return;const dpr=Math.min(devicePixelRatio||1,2);
@@ -368,7 +385,7 @@ on('saveProject','click',async()=>{
   if(busy()||!state.ref.length&&!state.take.length){toast('Finish a session or load audio first.');return}
   const title=state.refName||state.takeName||'Free singing';
   try{
-    await saveProject({id:crypto.randomUUID?.()||String(Date.now()),title,date:new Date().toISOString(),ref:state.ref,take:state.take,refBlob:state.refBlob,takeBlob:state.takeBlob,refName:state.refName,takeName:state.takeName,refDuration:state.refDuration,takeDuration:state.takeDuration,refWave:state.refWave,takeWave:state.takeWave,refWaveDuration:state.refWaveDuration,takeWaveDuration:state.takeWaveDuration,takeScale:state.takeScale,takeMediaLead:state.takeMediaLead,offset:offset(),a4:settings.a4});
+    await saveProject({id:crypto.randomUUID?.()||String(Date.now()),title,date:new Date().toISOString(),ref:state.ref,take:state.take,refBlob:state.refBlob,takeBlob:state.takeBlob,refName:state.refName,takeName:state.takeName,refDuration:state.refDuration,takeDuration:state.takeDuration,refWave:state.refWave,takeWave:state.takeWave,refWaveDuration:state.refWaveDuration,takeWaveDuration:state.takeWaveDuration,takeScale:state.takeScale,takeMediaLead:state.takeMediaLead,offset:offset(),a4:settings.a4,refSpectrum:spectrumValues.ref,takeSpectrum:spectrumValues.take});
     toast('Project saved locally. Find it in History.');
   }catch(e){toast('Could not save project: '+e.message)}
 });
@@ -389,7 +406,7 @@ function restoreProject(p){
   cancelFile();pausePlayback();
   for(const [kind,audio] of [['ref',refAudio],['take',takeAudio]]){
     if(state[kind+'Url'])URL.revokeObjectURL(state[kind+'Url']);state[kind+'Url']=null;audio.removeAttribute('src');audio.load();
-    state[kind+'Blob']=p[kind+'Blob']||null;state[kind]=p[kind]||[];state[kind+'Duration']=p[kind+'Duration']||0;state[kind+'Name']=p[kind+'Name']||'';state[kind+'Wave']=p[kind+'Wave']||[];state[kind+'WaveDuration']=p[kind+'WaveDuration']||state[kind+'Duration'];
+    state[kind+'Blob']=p[kind+'Blob']||null;state[kind]=p[kind]||[];state[kind+'Duration']=p[kind+'Duration']||0;state[kind+'Name']=p[kind+'Name']||'';state[kind+'Wave']=p[kind+'Wave']||[];state[kind+'WaveDuration']=p[kind+'WaveDuration']||state[kind+'Duration'];setSpectrum(kind,p[kind+'Spectrum']||null);if(!p[kind+'Spectrum']&&state[kind+'Blob'])populateWave(kind,state[kind+'Blob']);
     if(state[kind+'Blob']){state[kind+'Url']=URL.createObjectURL(state[kind+'Blob']);audio.src=state[kind+'Url']}
   }
   refAudio.volume=Number($('volume').value);takeAudio.volume=Number($('takeVolume').value);state.takeScale=p.takeScale||1;state.takeMediaLead=p.takeMediaLead||0;state.position=state.viewStart=0;state.target=null;
@@ -398,5 +415,6 @@ function restoreProject(p){
 }
 if('serviceWorker' in navigator && window.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>{});
 let lastUI=0,lastStats=0;
-function tick(now){micFrame(now);maintainPlayback();if(state.recording&&now-state.recordStart>1800000)stopRecord();if(now-lastUI>=160){lastUI=now;if(state.tab==='range'&&state.stream&&now-lastStats>500){lastStats=now;renderRange()}if(state.tab==='studio'){updateTransport();if(state.stream||!player().paused){if(state.stream&&now-lastStats>500){lastStats=now;updateStats()}if(!state.stream){const a=player(),f=nearestFrame(a===takeAudio?state.take:state.ref,(a.currentTime-(a===takeAudio?state.takeMediaLead:0))*(a===takeAudio?state.takeScale:1));showPitch(f)}draw()}}}requestAnimationFrame(tick)}
+function tick(now){micFrame(now);if(state.tab==='spectrum')spectrumStudio?.draw();maintainPlayback();if(state.recording&&now-state.recordStart>1800000)stopRecord();if(now-lastUI>=160){lastUI=now;if(state.tab==='range'&&state.stream&&now-lastStats>500){lastStats=now;renderRange()}if(state.tab==='studio'){updateTransport();if(state.stream||!player().paused){if(state.stream&&now-lastStats>500){lastStats=now;updateStats()}if(!state.stream){const a=player(),f=nearestFrame(a===takeAudio?state.take:state.ref,(a.currentTime-(a===takeAudio?state.takeMediaLead:0))*(a===takeAudio?state.takeScale:1));showPitch(f)}draw()}}}requestAnimationFrame(tick)}
+spectrumStudio=createSpectrumStudio({visible:()=>state.tab==='spectrum',toggleMic:()=>state.stream?disableMic():enableMic(),takeBlob:()=>state.takeBlob,busy,notify:toast,pause:pausePlayback,audioContext,download});
 updateStats();renderRange();updateTransport();switchTab(location.hash.slice(1)||'studio');requestAnimationFrame(tick);

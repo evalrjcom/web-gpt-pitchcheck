@@ -65,3 +65,13 @@ See [AUDIT.md](AUDIT.md) for corrected defects, inline audit comment locations, 
 - **Tests:** 49 deterministic unit tests plus browser integration coverage for worker uploads, synthetic microphone, A–B playback, persistence, and offline startup. Physical latency and installed PWA behavior require device checks.
 
 This release implements only the five previously recommended efficiency/effectiveness improvements; AI vocal isolation, new scoring/training concepts and other innovation backlog items remain separate.
+
+## v1.2.0 — Spectrum and vocal engineering studio
+
+Open **Spectrum** after loading an authorized isolated vocal/reference and your own recording. The 4096-point Hann-window FFT displays level-normalized shape or absolute average bin power. The spectrogram is a sampled, time/frequency overview, not a full-resolution spectrogram. Seven frequency bands show the share of energy and reference/take ratio; RMS, sample peak, crest factor, spectral centroid and near-clipped sample percentage describe the dominant audio channel. The data are not LUFS, true peak, voice identity, professional quality scores, or an ideal singer target. Record comparable phrases in the same register and mic environment.
+
+Live spectrum uses the capture worker, or the analyser fallback. Uploaded file analysis averages up to 280 FFT windows across the track, while RMS and sample peak inspect the complete dominant channel. Project saves include spectrum summaries.
+
+**Studio polish** renders an independent WAV preview using a high-pass filter, adjustable 3.5 kHz presence and 8.5 kHz air filters, gentle 3:1 compression, and optional -1 dBFS sample-peak normalization. The original audio is not changed. Preview is capped at five minutes to bound browser memory. Sample-peak protection is not a true-peak limiter. Adjust by listening rather than treating the reference curve as an automatic EQ target. All processing is on-device.
+
+Offline cache upgraded to v1.2.0; close all open PitchCheck tabs and reopen to activate the new version.
