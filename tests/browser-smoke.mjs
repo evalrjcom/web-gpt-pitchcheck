@@ -106,8 +106,8 @@ try{
   await p.getByRole('button',{name:'Load exercise ↗'}).first().click();
   assert.match(await p.locator('#referenceName').innerText(),/Single-note/);
   await p.locator('#record').click();
-  await p.waitForFunction(()=>document.querySelector('#currentNote').textContent==='A4',{},{timeout:10000});
-  assert.match(await p.locator('#proCents').innerText(),/¢/);
+  // Read both live values in the same frame: fake audio has short gaps between notes.
+  await p.waitForFunction(()=>document.querySelector('#currentNote').textContent==='A4'&&document.querySelector('#proCents').textContent.includes('¢'),{},{timeout:10000});
   // Allow actual audio packets to encode before finishing; a zero-duration take
   // correctly has no downloadable audio.
   await p.waitForFunction(()=>document.querySelector('#clock').textContent.startsWith('0:01'));
