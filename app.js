@@ -6,6 +6,7 @@ import {analyzeSpectrum,liveSpectrum} from './spectrum.js';
 import {saveProject,listProjects,getProject,deleteProject} from './project-store.js';
 const $=id=>document.getElementById(id);
 const on=(id,event,fn)=>$(id).addEventListener(event,fn);
+document.querySelector('.skip-link').addEventListener('click',e=>{e.preventDefault();$('main').focus()});
 let livePitchFrames=[],strobePhase=0,strobeTime=0,proReading=null,lastVibrato=0;
 const state={ref:[],take:[],range:[],refDuration:0,takeDuration:0,takeScale:1,takeMediaLead:0,refUrl:null,takeUrl:null,takeBlob:null,refName:'',takeName:'',audio:null,stream:null,analyser:null,source:null,recorder:null,recording:false,startingRecord:false,finalizing:false,busyMic:false,micGeneration:0,recordGeneration:0,recordStart:0,freeStart:0,lastFrame:0,position:0,viewStart:0,viewDuration:16,target:null,octave:4,lastPitch:null,analysisToken:0,tab:'studio',lastScore:null,ear:{answer:null,correct:0,total:0}};
 Object.assign(state,{refBlob:null,refWave:[],takeWave:[],fileWorker:null,fileReject:null,micWorker:null,micWorklet:null,micPending:false,calibration:null,dualPending:false});
@@ -44,7 +45,7 @@ function toast(message){$('toast').textContent=message;$('toast').hidden=false;c
 function formatTime(n){n=Math.max(0,n||0);return Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0')}
 function audioContext(){if(!state.audio){const C=window.AudioContext||window.webkitAudioContext;if(!C)throw Error('Web Audio is not supported in this browser.');state.audio=new C()}return state.audio}
 async function resumeAudio(){const ctx=audioContext();if(ctx.state==='suspended'||ctx.state==='interrupted')await ctx.resume();return ctx}
-function switchTab(tab){if(!['studio','spectrum','practice','range','history'].includes(tab))tab='studio';if(tab!=='spectrum')spectrumStudio?.stop();state.tab=tab;document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.id===tab));document.querySelectorAll('.nav').forEach(el=>{el.classList.toggle('active',el.dataset.tab===tab);el.setAttribute('aria-current',el.dataset.tab===tab?'page':'false')});if(tab==='history'){renderHistory();renderProjects()}if(tab==='range')renderRange();if(tab==='spectrum')spectrumStudio?.enter();if(tab==='studio'){drawProTuner(state.lastPitch);updateStats();updateTransport();draw()}}
+function switchTab(tab){if(!['studio','spectrum','practice','range','history'].includes(tab))tab='studio';if(tab!=='spectrum')spectrumStudio?.stop();const changed=state.tab!==tab;state.tab=tab;if(changed)window.scrollTo({top:0,behavior:'instant'});document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.id===tab));document.querySelectorAll('.nav').forEach(el=>{el.classList.toggle('active',el.dataset.tab===tab);el.setAttribute('aria-current',el.dataset.tab===tab?'page':'false')});if(tab==='history'){renderHistory();renderProjects()}if(tab==='range')renderRange();if(tab==='spectrum')spectrumStudio?.enter();if(tab==='studio'){drawProTuner(state.lastPitch);updateStats();updateTransport();draw()}}
 document.querySelectorAll('.nav').forEach(b=>b.addEventListener('click',()=>{location.hash=b.dataset.tab;switchTab(b.dataset.tab)}));
 window.addEventListener('hashchange',()=>switchTab(location.hash.slice(1)));
 function setSource(kind,blob,name,frames,seconds,wave=[],spectrum=null){
@@ -96,6 +97,8 @@ async function analyzeFile(file,kind){
   }catch(err){if(token===state.analysisToken)toast('Audio analysis failed: '+err.message)}
   finally{if(token===state.analysisToken)$('progress').hidden=true}
 }
+on('referencePick','click',()=> $('referenceInput').click());
+on('takePick','click',()=> $('takeInput').click());
 on('referenceInput','change',e=>{analyzeFile(e.target.files[0],'ref');e.target.value=''});
 on('takeInput','change',e=>{analyzeFile(e.target.files[0],'take');e.target.value=''});
 on('cancelAnalysis','click',()=>{cancelFile();toast('Analysis canceled.')});
@@ -143,7 +146,7 @@ function updateTransport(){
   const t=currentTime();if(!player().paused||state.recording)state.position=t;
   $('clock').textContent=formatTime(t)+' / '+formatTime(Math.max(mediaDuration(),state.recording?t:0));$('seek').max=Math.max(.001,mediaDuration(),state.recording?t:0);$('seek').value=Math.min(t,Number($('seek').max));$('seek').disabled=state.recording||mediaDuration()===0;
   $('play').textContent=player().paused?'▶':'Ⅱ';$('play').setAttribute('aria-label',player().paused?'Play selected audio':'Pause audio');$('play').disabled=busy();$('record').disabled=state.startingRecord||state.finalizing;$('stop').disabled=state.startingRecord||state.finalizing;$('resetSession').disabled=busy();$('offset').disabled=busy();
-  $('record').classList.toggle('recording',state.recording);$('record').innerHTML='<span></span> '+(state.recording?'Finish':'Record');
+  $('record').classList.toggle('recording',state.recording);$('record').setAttribute('aria-pressed',String(state.recording));$('record').setAttribute('aria-label',state.recording?'Finish recording':'Record vocal');$('record').innerHTML='<span></span> '+(state.recording?'Finish':'Record');
   $('abLoop').disabled=$('loopA').disabled=$('loopB').disabled=$('setA').disabled=$('setB').disabled=busy();$('speed').disabled=busy();$('listenTrack').disabled=busy();$('loop').disabled=busy();
 }
 async function refreshDevices(){if(!navigator.mediaDevices?.enumerateDevices)return;try{const devices=await navigator.mediaDevices.enumerateDevices();const select=$('device');select.replaceChildren(new Option('Default microphone',''));let n=1;for(const d of devices.filter(d=>d.kind==='audioinput'))select.add(new Option(d.label||'Microphone '+n++,d.deviceId));select.value=settings.device;if(select.selectedIndex<0)select.value=''}catch{}}
@@ -261,7 +264,7 @@ function drawVibrato(){
  const f=state.stream?livePitchFrames:state.take,m=vibratoMetrics(f,settings.a4);
  for(const [id,v,suffix] of [['vibRate',m?.rate,' Hz'],['vibDepth',m?.depth,'¢'],['vibStability',m?.stability,'¢'],['vibRegularity',m?.regularity==null?null:m.regularity*100,'%']])$(id).textContent=Number.isFinite(v)?v.toFixed(id==='vibRate'?1:0)+suffix:'—';
 }
-function showPitch(p){drawProTuner(p);const valid=p&&p.hz>0;state.lastPitch=valid?p:null;$('currentNote').textContent=valid?noteName(toMidi(p.hz,settings.a4)):'—';$('currentHz').textContent=valid?p.hz.toFixed(1)+' Hz':'— Hz';let cents=0;if(valid){const m=toMidi(p.hz,settings.a4);cents=100*(m-(state.target??Math.round(m)))}$('centsLabel').textContent=valid?(cents>0?'+':'')+Math.round(cents)+'¢':'— cents';$('tunerNeedle').style.left=clamp(50+cents,0,100)+'%';document.querySelectorAll('.key').forEach(k=>k.classList.toggle('detected',valid&&Math.round(toMidi(p.hz,settings.a4))===Number(k.dataset.midi)))}
+function showPitch(p){drawProTuner(p);const valid=p&&p.hz>0;state.lastPitch=valid?p:null;$('currentNote').textContent=valid?noteName(toMidi(p.hz,settings.a4)):'—';$('currentHz').textContent=valid?p.hz.toFixed(1)+' Hz':'— Hz';document.querySelectorAll('.key').forEach(k=>k.classList.toggle('detected',valid&&Math.round(toMidi(p.hz,settings.a4))===Number(k.dataset.midi)))}
 function micFrame(now){
   if(state.micWorklet||state.calibration||state.calibrationStarting||!state.analyser||now-state.lastFrame<40)return;state.lastFrame=now;state.analyser.getFloatTimeDomainData(state.micBuffer);const p=detectPitch(state.micBuffer,state.audio.sampleRate,settings.floor);acceptMicPitch(p,now-state.micBuffer.length/state.audio.sampleRate*500);
 }
@@ -313,10 +316,10 @@ on('zoom','change',()=>{state.viewStart=0;draw()});if(typeof ResizeObserver!=='u
 function tone(midi,length=.65,delay=0){return resumeAudio().then(ctx=>{const osc=ctx.createOscillator(),gain=ctx.createGain(),t=ctx.currentTime+delay;osc.type='sine';osc.frequency.value=toHz(midi,settings.a4);gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(.16,t+.025);gain.gain.setValueAtTime(.16,t+Math.max(.03,length-.08));gain.gain.linearRampToValueAtTime(0,t+length);osc.connect(gain).connect(ctx.destination);osc.start(t);osc.stop(t+length+.01);osc.onended=()=>{osc.disconnect();gain.disconnect()}}).catch(e=>toast(e.message))}
 function renderKeyboard(){
   const keyboard=$('keyboard');keyboard.replaceChildren();const root=(state.octave+1)*12;
-  const add=(pc,black,index)=>{const b=document.createElement('button');b.className='key'+(black?' black':'');b.textContent=NAMES[pc];b.dataset.midi=root+pc;b.setAttribute('aria-label','Play '+noteName(root+pc));if(black)b.style.left=((index+1)/7*100)+'%';b.classList.toggle('active',state.target===root+pc);b.addEventListener('click',()=>{state.target=root+pc;tone(state.target);renderKeyboard();updateStats();draw()});keyboard.append(b)};
+  const add=(pc,black,index)=>{const b=document.createElement('button');b.className='key'+(black?' black':'');b.textContent=NAMES[pc];b.dataset.midi=root+pc;b.setAttribute('aria-label','Play '+noteName(root+pc));if(black)b.style.left=((index+1)/7*100)+'%';b.classList.toggle('active',state.target===root+pc);b.addEventListener('click',()=>{state.target=root+pc;drawProTuner(state.lastPitch);tone(state.target);renderKeyboard();updateStats();draw()});keyboard.append(b)};
   [0,2,4,5,7,9,11].forEach((pc,i)=>add(pc,false,i));[[1,0],[3,1],[6,3],[8,4],[10,5]].forEach(([pc,i])=>add(pc,true,i));$('octLabel').textContent='C'+state.octave+'–B'+state.octave;
 }
-on('octDown','click',()=>{state.octave=Math.max(1,state.octave-1);renderKeyboard()});on('octUp','click',()=>{state.octave=Math.min(6,state.octave+1);renderKeyboard()});on('clearTarget','click',()=>{state.target=null;renderKeyboard();updateStats();draw()});renderKeyboard();
+on('octDown','click',()=>{state.octave=Math.max(1,state.octave-1);renderKeyboard()});on('octUp','click',()=>{state.octave=Math.min(6,state.octave+1);renderKeyboard()});on('clearTarget','click',()=>{state.target=null;drawProTuner(state.lastPitch);renderKeyboard();updateStats();draw()});renderKeyboard();
 const drills=[
   ['↗','Single-note hold','Hold a reference note steadily and observe drift.',[[0,4]]],
   ['♪','Five-note scale','Ascending and descending stepwise intonation.',[0,2,4,5,7,5,4,2,0]],

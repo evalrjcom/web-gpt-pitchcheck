@@ -27,6 +27,20 @@ try{
   const p=await ctx.newPage();const errors=[];p.on('pageerror',e=>errors.push(e.message));
   await p.goto('http://127.0.0.1:'+server.address().port);
   await p.waitForFunction(()=>document.querySelector('#saveSession').disabled);
+  // UX regression: every workspace fits narrow, phone and tablet screens.
+  for(const width of [320,390,768,1440]){
+    await p.setViewportSize({width,height:844});
+    for(const tab of ['Studio','Spectrum','Practice','Vocal range','History']){
+      await p.getByRole('button',{name:tab,exact:true}).click();
+      assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),width+'px '+tab+' overflow');
+      if(width<=820)assert.ok(await p.evaluate(()=>Math.abs(document.querySelector('nav').getBoundingClientRect().bottom-innerHeight)<2),'mobile navigation must stay at viewport bottom');
+    }
+  }
+  await p.setViewportSize({width:1440,height:1000});
+  await p.getByRole('button',{name:'Studio',exact:true}).click();
+  assert.ok(await p.locator('#referencePick').isEnabled());
+  assert.ok(await p.locator('#takePick').isEnabled());
+
   await p.locator('#referenceInput').setInputFiles(reference);
   await p.waitForFunction(()=>document.querySelector('#referenceName').textContent==='ref.wav');
   await p.locator('#takeInput').setInputFiles(reference);
@@ -60,6 +74,9 @@ try{
   await p.getByRole('button',{name:'Studio',exact:true}).click();
   // Verify the actual wave canvas and A-B bounded synchronized playback.
   assert.ok(await p.locator('#waveCanvas').isVisible());
+  await p.locator('.playback-details summary').click();
+  assert.equal(await p.locator('#listenTrack').isVisible(),false);
+  await p.locator('.playback-details summary').click();
   await p.locator('#listenTrack').selectOption('both');
   await p.locator('#loopA').fill('0.2');await p.locator('#loopB').fill('0.8');await p.locator('#abLoop').check();
   await p.locator('#play').click();await p.waitForTimeout(1500);

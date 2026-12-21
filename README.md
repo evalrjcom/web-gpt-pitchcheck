@@ -95,3 +95,7 @@ See [AUDIT.md](AUDIT.md) for the complete findings and regression plan. Corrects
 - Project database v2 stores lightweight listing metadata and migrates prior sessions locally. Full original audio loads only when a project is opened.
 - CI covers Chromium full smoke plus Firefox and WebKit file/scoring/spectrum/mobile smoke. Known-tone synthetic tests are not real-singer benchmarking or physical iOS testing.
 - Loudness algorithm background: ITU-R BS.1770 Annex 1 and EBU Tech 3343; this implementation is intentionally labeled an estimate and not compliance-tested.
+
+## v1.5.0 — Studio interface redesign
+
+The new workstation UI consolidates the detected note, cents, needle, strobe, vibrato, pitch match and range into a single tuner instrument. Input, audio tracks and session file actions have clearly separated groups. Recording and transport controls are placed before the timeline, while adjustable playback and loop settings can be collapsed. On smaller screens the main tuner and microphone come first, and five-tab bottom navigation stays available with safe-area padding. The frequency analysis and recording engines are unchanged. Keyboard-accessible file upload buttons, focus indicators, a skip link and reduced-motion styling are included. Responsive integration tests cover all five workspaces at 320, 390, 768 and 1440 px.
