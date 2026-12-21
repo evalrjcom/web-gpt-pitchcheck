@@ -83,3 +83,15 @@ Open Spectrum and select **Start live microphone**. The microphone is tapped loc
 ## v1.3.1 — audited maintenance release
 
 See [AUDIT.md](AUDIT.md) for the complete findings and regression plan. Corrects short-window FFT energy, unsupported frequency display, live/stored comparison consistency, short-clip seek bounds, async calibration/recording races, preview invalidation, and offline cache revision isolation. Uploads have an additional decoded cap of 64 million channel-samples; Studio Polish has a cap of 32 million, alongside the existing durations. These caps are applied after decoding. A normal browser reload after closing all app tabs activates the updated offline cache.
+
+## v1.4.0 — Vocal Pro and studio efficiency
+
+- Studio: needle, signed cents, target selection (nearest note/keyboard/reference at playhead), and moving strobe bands driven by the detected fundamental-to-target frequency difference. Reduced-motion preference disables movement.
+- Sustained-note vibrato rate, half excursion in cents, residual pitch variation and periodicity estimate. Note segmentation and matched reference onsets report absolute timing error and signed bias; these are estimates, not music-performance grades.
+- Spectrum: adjustable 2048/4096/8192 FFT resolution, adaptive mobile refresh, independent bounded live worker with timeout and compatibility fallback, cached FFT plans and incremental meter updates.
+- File analysis: dominant-channel K-weighted, two-stage gated integrated loudness, final 3-second loudness, approximate loudness range and 4× cubic intersample peak estimates. These are **not** certified broadcast meters or multichannel programme measurements; live loudness is not yet implemented.
+- LPC spectral-envelope resonance candidates on a short frame (live or middle of uploaded track); uncertain for noise, high fundamentals and mixed recordings. Not a reliable voice identity or vocal-health assessment.
+- Suggest reference EQ applies conservative ±3 dB presence/air settings to the non-destructive studio chain; listen before exporting. Reference and take should be comparable isolated vocals.
+- Project database v2 stores lightweight listing metadata and migrates prior sessions locally. Full original audio loads only when a project is opened.
+- CI covers Chromium full smoke plus Firefox and WebKit file/scoring/spectrum/mobile smoke. Known-tone synthetic tests are not real-singer benchmarking or physical iOS testing.
+- Loudness algorithm background: ITU-R BS.1770 Annex 1 and EBU Tech 3343; this implementation is intentionally labeled an estimate and not compliance-tested.

@@ -1,6 +1,6 @@
 import {detectPitch} from './pitch.js';
 import {waveform,findCalibration} from './audio-tools.js';
-import {analyzeSpectrum} from './spectrum.js';
+import {analyzeSpectrum,liveSpectrum} from './spectrum.js';
 self.onmessage=({data:m})=>{
   try{
     if(m.type==='pitch'){
@@ -10,6 +10,7 @@ self.onmessage=({data:m})=>{
     if(m.type==='calibration'){
       self.postMessage({type:'calibration',id:m.id,result:findCalibration(m.samples,m.rate,m.offset)});return;
     }
+    if(m.type==='liveSpectrum'){self.postMessage({type:'liveSpectrum',id:m.id,t:m.t,result:liveSpectrum(m.samples,m.rate,m.fftSize)});return}
     if(m.type==='spectrum'){self.postMessage({type:'spectrum',id:m.id,result:analyzeSpectrum(m.samples,m.rate)});return}
     if(m.type==='file'){
       const {samples,rate,floor,id}=m,frameLen=2**Math.ceil(Math.log2(rate*.085)),window=new Float32Array(frameLen),hop=Math.round(rate*.04),points=[];

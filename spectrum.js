@@ -1,3 +1,5 @@
+import {measureLoudness} from './loudness.js';
+import {resonancePeaks} from './vocal-pro.js';
 // Dependency-free FFT, averaged spectral energy, and recording-level metering.
 // This is sample-peak/RMS analysis, not LUFS, true-peak or a voice identity model.
 export const FREQ_MIN=20,FREQ_MAX=20000,BINS=100;
@@ -14,16 +16,22 @@ const EPS=1e-16;
 export const dbPower=p=>10*Math.log10(Math.max(EPS,p));
 export const dbAmplitude=a=>20*Math.log10(Math.max(1e-8,a));
 export const logFrequency=i=>FREQ_MIN*(FREQ_MAX/FREQ_MIN)**(i/BINS);
+// Per-worker FFT plans reuse scratch buffers and avoid trigonometry in the hot loop.
+const plans=new Map();
+function fftPlan(n){
+ if(plans.has(n))return plans.get(n);
+ const rev=new Uint32Array(n),window=new Float64Array(n),stages=[];
+ for(let i=0,j=0;i<n;i++){rev[i]=j;window[i]=.5-.5*Math.cos(2*Math.PI*i/(n-1));let bit=n>>1;while(bit&&(j&bit)){j^=bit;bit>>=1}j^=bit}
+ for(let len=2;len<=n;len*=2){const re=new Float64Array(len/2),im=new Float64Array(len/2);for(let j=0;j<len/2;j++){re[j]=Math.cos(-2*Math.PI*j/len);im[j]=Math.sin(-2*Math.PI*j/len)}stages.push({len,re,im})}
+ const p={rev,window,stages,r:new Float64Array(n),im:new Float64Array(n)};if(plans.size>=8)plans.delete(plans.keys().next().value);plans.set(n,p);return p;
+}
 export function fftPower(input,rate,n=4096,offset=0){
   if(!Number.isFinite(rate)||rate<=0||!Number.isInteger(n)||n<32||n>32768||(n&(n-1))||!Number.isInteger(offset)||offset<0||!input?.length)throw Error('Invalid FFT parameters');
   // AUDIT: Window actual samples of short clips, then zero-pad; avoid attenuating their first milliseconds.
   const length=Math.min(n,Math.max(0,input.length-offset));if(!length)throw Error('Empty FFT window');
-  const r=new Float64Array(n),im=new Float64Array(n);let windowPower=0;
-  for(let i=0,j=0;i<n;i++){
-    const w=i>=length?0:length<3?1:.5-.5*Math.cos(2*Math.PI*i/(length-1));windowPower+=w*w;const x=input[offset+i];r[j]=(Number.isFinite(x)?x:0)*w;
-    let bit=n>>1;while(bit&&(j&bit)){j^=bit;bit>>=1}j^=bit;
-  }
-  for(let len=2;len<=n;len*=2){const t=-2*Math.PI/len,wr=Math.cos(t),wi=Math.sin(t);for(let i=0;i<n;i+=len){let ar=1,ai=0;for(let j=0;j<len/2;j++){const a=i+j,b=a+len/2,br=r[b]*ar-im[b]*ai,bi=r[b]*ai+im[b]*ar;r[b]=r[a]-br;im[b]=im[a]-bi;r[a]+=br;im[a]+=bi;const tmp=ar*wr-ai*wi;ai=ar*wi+ai*wr;ar=tmp}}}
+  const {r,im,rev,window,stages}=fftPlan(n);im.fill(0);let windowPower=0;
+  for(let i=0;i<n;i++){const w=i>=length?0:length<3?1:length===n?window[i]:.5-.5*Math.cos(2*Math.PI*i/(length-1));windowPower+=w*w;const x=input[offset+i];r[rev[i]]=(Number.isFinite(x)?x:0)*w}
+  for(const {len,re,im:tw} of stages)for(let i=0;i<n;i+=len)for(let j=0;j<len/2;j++){const a=i+j,b=a+len/2,br=r[b]*re[j]-im[b]*tw[j],bi=r[b]*tw[j]+im[b]*re[j];r[b]=r[a]-br;im[b]=im[a]-bi;r[a]+=br;im[a]+=bi}
   const powers=new Float64Array(n/2+1);for(let i=0;i<powers.length;i++)powers[i]=(r[i]**2+im[i]**2)*(i===0||i===n/2?1:2)/(n*windowPower);
   return {powers,binHz:rate/n};
 }
@@ -48,9 +56,9 @@ export function levelMetrics(samples){
   const rms=count?Math.sqrt(sum/count):0;
   return {rms:dbAmplitude(rms),peak:dbAmplitude(peak),crest:rms>EPS?dbAmplitude(peak/rms):null,clipping:count?100*clipped/count:0,samples:count,silent:rms<1e-5};
 }
-export function liveSpectrum(samples,rate){
-  const n=4096,offset=Math.max(0,samples.length-n),{powers,binHz}=fftPower(samples,rate,n,offset);
-  return {...aggregate(powers,binHz),...levelMetrics(samples)};
+export function liveSpectrum(samples,rate,n=4096){
+  const offset=Math.max(0,samples.length-n),{powers,binHz}=fftPower(samples,rate,n,offset);
+  return {...aggregate(powers,binHz),...levelMetrics(samples),resonances:resonancePeaks(samples,rate)};
 }
 export function analyzeSpectrum(samples,rate,{maxFrames=280}={}){
   if(!Number.isInteger(maxFrames)||maxFrames<1||maxFrames>1000||!samples?.length)throw Error('Invalid spectrum input');
@@ -61,7 +69,7 @@ export function analyzeSpectrum(samples,rate,{maxFrames=280}={}){
     // Limit spectrogram resolution so large source files stay cheap to display/store.
     const p=aggregate(powers,binHz);spectrogram.push(p.line.map((x,j)=>x===null||logFrequency(j+.5)>p.maxHz?null:Math.max(-120,Math.round(x))));
   }
-  return {...aggregate(sum,rate/n),...levelMetrics(samples),spectrogram,duration:samples.length/rate,rate};
+  return {...aggregate(sum,rate/n),...levelMetrics(samples),spectrogram,duration:samples.length/rate,rate,loudness:measureLoudness(samples,rate),resonances:resonancePeaks(samples.subarray(Math.max(0,Math.floor(samples.length/2)-4096),Math.max(1,Math.floor(samples.length/2))),rate)};
 }
 export function bandDelta(take,reference){
   return BANDS.map((b,i)=>({name:b.name,delta:!take?.silent&&!reference?.silent&&take?.maxHz>=b.hi&&reference?.maxHz>=b.hi&&take?.bands?.[i]>0.01&&reference?.bands?.[i]>0.01?10*Math.log10(take.bands[i]/reference.bands[i]):null}));

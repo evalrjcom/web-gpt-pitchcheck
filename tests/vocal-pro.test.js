@@ -1,0 +1,13 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {tuningReading,advanceStrobe,vibratoMetrics,segmentNotes,phraseMetrics,referenceEQ,resonancePeaks} from '../vocal-pro.js';
+import {measureLoudness} from '../loudness.js';
+import {liveSpectrum} from '../spectrum.js';
+const frames=(f,n=80)=>Array.from({length:n},(_,i)=>({t:i*.04,hz:f(i*.04),clarity:1}));
+test('cents display and strobe direction',()=>{let r=tuningReading(440*2**(25/1200));assert.ok(Math.abs(r.cents-25)<1e-8);assert.equal(r.note,69);assert.ok(advanceStrobe(.5,r,.01)>.5);assert.ok(advanceStrobe(.5,tuningReading(438),.01)<.5);assert.equal(advanceStrobe(.5,tuningReading(440),.1),.5);assert.equal(tuningReading(0),null)});
+test('vibrato synthetic 5 Hz ±35 cents',()=>{let v=vibratoMetrics(frames(t=>440*2**(35*Math.sin(2*Math.PI*5*t)/1200)));assert.ok(Math.abs(v.rate-5)<.15,JSON.stringify(v));assert.ok(Math.abs(v.depth-35)<5);assert.ok(v.regularity>.9)});
+test('steady note not false vibrato; insufficient data rejected',()=>{assert.equal(vibratoMetrics(frames(()=>440)).rate,null);assert.equal(vibratoMetrics(frames(()=>440,10)),null)});
+test('note segmentation and onset matching',()=>{let r=frames(t=>t<1?440:493.883,50),a=r.map(p=>({...p,t:p.t+.08}));assert.equal(segmentNotes(r).length,2);let m=phraseMetrics(a,r);assert.equal(m.matched,2);assert.ok(Math.abs(m.onsetError-80)<1e-6)});
+test('EQ matching clamped to three dB and silent reference rejected',()=>{let a={bands:[1,1,1,1,1,1,10],maxHz:20000},b={bands:[1,1,1,1,20,1,.2],maxHz:20000};assert.deepEqual(referenceEQ(a,b),{presence:3,air:-3});assert.equal(referenceEQ(a,{...b,silent:true}),null)});
+test('loudness estimate responds to amplitude and rejects silence',()=>{const sr=48000,a=Float32Array.from({length:sr*4},(_,i)=>.1*Math.sin(2*Math.PI*1000*i/sr));const m=measureLoudness(a,sr),b=measureLoudness(a.map(x=>x*2),sr);assert.ok(Math.abs(m.integrated+23)<.3,JSON.stringify(m));assert.ok(Math.abs(b.integrated-m.integrated-6.02)<.03);assert.ok(Math.abs(m.intersamplePeak+20)<.1);assert.equal(measureLoudness(new Float32Array(sr),sr).integrated,null)});
+test('short files have no full loudness gating window',()=>assert.equal(measureLoudness(new Float32Array(1000).fill(.2),48000).integrated,null));
+test('LPC returns no resonance for silence, and bounded candidates on tone',()=>{assert.deepEqual(resonancePeaks(new Float32Array(4096),48000),[]);const a=Float32Array.from({length:8192},(_,i)=>.2*Math.sin(2*Math.PI*1000*i/48000));assert.ok(resonancePeaks(a,48000).every(x=>x>=150&&x<=3500));for(const n of [2048,4096,8192])assert.ok(Math.abs(liveSpectrum(a,48000,n).dominantHz-1000)<48000/n)});

@@ -28,14 +28,30 @@ jobs:
       - run: npm install --no-save playwright
       - run: npx playwright install --with-deps chromium
       - run: node tests/browser-smoke.mjs
+  cross-browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save playwright
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: node tests/browser-smoke.mjs
+        env:
+          PITCHCHECK_BROWSER: ${{ matrix.browser }}
   build:
-    needs: [test, browser-test]
+    needs: [test, browser-test, cross-browser]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: |
           mkdir -p _site
-          cp index.html styles.css app.js pitch.js spectrum.js spectrum-ui.js audio-tools.js pitch-worker.js mic-worklet.js project-store.js sw.js manifest.webmanifest icon.svg icon-192.png icon-512.png _site/
+          cp index.html styles.css app.js pitch.js vocal-pro.js loudness.js spectrum.js spectrum-ui.js audio-tools.js pitch-worker.js mic-worklet.js project-store.js sw.js manifest.webmanifest icon.svg icon-192.png icon-512.png _site/
           touch _site/.nojekyll
       # AUDIT: Package the static app even if Pages has not been enabled yet.
       - uses: actions/upload-artifact@v4
